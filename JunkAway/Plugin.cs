@@ -129,7 +129,7 @@ public sealed class Plugin : IDalamudPlugin
     private void StartFromCommand(CleanupAction action)
     {
         if (this.app.WhyNot(action) is { } obstacle)
-            Svc.Chat.PrintError(obstacle, "JunkAway");
+            Svc.Chat.PrintError(obstacle.Detail, "JunkAway");
         else
             this.app.Start(action);
     }

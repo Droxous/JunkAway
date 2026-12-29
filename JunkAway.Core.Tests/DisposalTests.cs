@@ -245,3 +245,58 @@ public class RuleShareTests
         Assert.Equal(50, mine.AmountToKeep(400));
     }
 }
+
+public class RemovingRulesTests
+{
+    private readonly ItemRules rules = new();
+
+    [Fact]
+    public void RemovesManyAndBringsThemBack()
+    {
+        this.rules.Set(1, false, RuleAction.Lock);
+        this.rules.Set(2, true, RuleAction.Market);
+        this.rules.Set(3, false, RuleAction.Vendor);
+        this.rules.SetAmountToKeep(2, 20);
+        this.rules.SetAmountToKeep(4, 5);
+
+        var removed = this.rules.Remove([ItemRules.Key(1, false), ItemRules.Key(2, true), ItemRules.Key(4, false)]);
+        Assert.Equal([3u], this.rules.Entries.Keys);
+        Assert.Empty(this.rules.KeepAtLeast);
+
+        this.rules.Restore(removed);
+        Assert.True(this.rules.IsLocked(1));
+        Assert.Equal(RuleAction.Market, this.rules.Find(2, true)!.Action);
+        Assert.Equal((20, 5), (this.rules.AmountToKeep(2), this.rules.AmountToKeep(4)));
+    }
+
+    [Fact]
+    public void AnAmountStaysWhileTheOtherQualityHasARule()
+    {
+        this.rules.Set(2, true, RuleAction.Market);
+        this.rules.Set(2, false, RuleAction.Vendor);
+        this.rules.SetAmountToKeep(2, 20);
+        this.rules.Remove([ItemRules.Key(2, true)]);
+        Assert.Equal(20, this.rules.AmountToKeep(2));
+        this.rules.Remove([ItemRules.Key(2, false)]);
+        Assert.Equal(0, this.rules.AmountToKeep(2));
+    }
+
+    [Fact]
+    public void NewerDecisionsSurviveUndo()
+    {
+        this.rules.Set(1, false, RuleAction.Lock);
+        this.rules.Set(2, true, RuleAction.Vendor);
+        this.rules.Set(3, false, RuleAction.Vendor);
+        this.rules.Set(3, true, RuleAction.Market);
+        var removed = this.rules.Remove(this.rules.Entries.Keys);
+        Assert.Empty(this.rules.Entries);
+
+        this.rules.Set(1, true, RuleAction.Discard);
+        this.rules.Set(2, false, RuleAction.Lock);
+        this.rules.Restore(removed);
+        Assert.False(this.rules.IsLocked(1));
+        Assert.True(this.rules.IsLocked(2));
+        Assert.Null(this.rules.Entries.GetValueOrDefault(ItemRules.Key(2, true)));
+        Assert.Equal((RuleAction.Vendor, RuleAction.Market), (this.rules.Find(3, false)!.Action, this.rules.Find(3, true)!.Action));
+    }
+}

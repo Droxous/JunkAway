@@ -22,13 +22,13 @@ An all-in-one inventory plugin for Final Fantasy XIV and [Dalamud](https://githu
 | Desynthesize | Anywhere. Automatic only for the types of gear you switch on, optionally only while it can still raise your skill |
 | Discard | Anywhere. Automatic only for items nobody buys, and only for the types you switch on |
 
-**Locks & rules.** Lock items so they always stay with you, or decide once and for all what happens to an item. You can also always keep a certain amount, such as 20 of a potion, and let only the rest go. Locks and rules work from the window and from the right-click menu in your inventory. JunkAway also suggests items that are worth locking.
+**Locks & rules.** Lock items so they always stay with you, or decide once and for all what happens to an item. You can also always keep a certain amount, such as 20 of a potion, and let only the rest go. Locks and rules work from the window and from the right-click menu in your inventory. JunkAway also suggests items that are worth locking. Tick rules to remove several at once, or remove all of them. Either can be undone.
 
 All characters on the same computer use the same rules. *Export* copies them as text for a friend or as a backup. *Import* reads such a text and shows what is in it before anything changes.
 
 ![Locks and rules](docs/rules.png)
 
-**Organize.** Drag groups into the order you want: gear by role or for single jobs, food, medicine, materia, crafting materials, dyes and so on. The preview shows each page before anything moves. It covers the bags and every section of the armoury chest, and it can combine partial stacks and stow loose gear.
+**Organize.** Drag groups into the order you want: gear by role or for single jobs, food, medicine, materia, crafting materials, dyes and so on. The preview shows each page before anything moves, with one tab for the bags and one for the armoury chest. It covers the bags and every section of the armoury chest, and it can combine partial stacks and stow loose gear.
 
 *Store duplicates* moves items from your bags onto the stacks you already have in your saddlebag or with your retainers. Open the saddlebag, one retainer's inventory, or a summoning bell to go through all retainers.
 

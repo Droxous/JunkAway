@@ -9,7 +9,8 @@ namespace JunkAway.UI;
 /// <summary>Editor for the order of item groups, with a live preview of the result.</summary>
 internal sealed class OrganizePage(IApp app, Widgets ui)
 {
-    private int section;
+    private bool showArmoury;
+    private string armourySection = string.Empty;
     private bool showResult = true;
     private int? dragging;
     private Action? pendingChange;
@@ -27,10 +28,10 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
         {
             if (left)
             {
-                if (this.section == 0)
-                    this.DrawGroups();
-                else
+                if (this.showArmoury)
                     this.DrawArmouryOptions();
+                else
+                    this.DrawGroups();
             }
         }
 
@@ -345,29 +346,19 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
             return;
         }
 
-        this.section = Math.Clamp(this.section, 0, sections.Count - 1);
-        ImGui.SetNextItemWidth(170 * app.Scale);
-        using (var combo = ImRaii.Combo("##section", sections[this.section].Name))
+        this.DrawAreaTabs(sections);
+        if (this.PickSection(sections) is not { } current)
         {
-            if (combo)
-            {
-                foreach (var (index, option) in sections.Index())
-                {
-                    var suffix = option.Moved > 0 ? $"  ({option.Moved} to move)" : string.Empty;
-                    if (ImGui.Selectable($"{option.Name}{suffix}###{option.Name}", index == this.section))
-                        this.section = index;
-                }
-            }
+            ui.Empty(FontAwesomeIcon.HourglassHalf, "Not available right now", "The game may be sorting. If this stays, open the armoury chest once.");
+            return;
         }
 
-        ImGui.SameLine();
         if (ui.Chip("Now", null, !this.showResult, Theme.Accent))
             this.showResult = false;
         ImGui.SameLine(0, 2 * app.Scale);
         if (ui.Chip("After organizing", null, this.showResult, Theme.Accent))
             this.showResult = true;
 
-        var current = sections[this.section];
         var bySource = current.Items.ToDictionary(i => i.Index, i => i.Stack);
         var shown = new ItemStack?[current.SlotCount];
         var groups = new int[current.SlotCount];
@@ -381,7 +372,57 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
 
         using var scroll = ImRaii.Child("grid", Vector2.Zero);
         if (scroll)
-            this.DrawGrid(shown, groups, isInventory: this.section == 0);
+            this.DrawGrid(shown, groups, current.IsInventory);
+    }
+
+    /// <summary>The switch between bags and armoury chest, each with the number of items that would move.</summary>
+    private void DrawAreaTabs(IReadOnlyList<OrganizeSection> sections)
+    {
+        var spacing = 8 * app.Scale;
+        var width = (ImGui.GetContentRegionAvail().X - spacing) / 2;
+        void Tab(string id, FontAwesomeIcon icon, string label, bool armoury)
+        {
+            var moved = sections.Where(s => s.IsInventory != armoury).Sum(s => s.Moved);
+            var active = this.showArmoury == armoury;
+            if (ui.Button(id, icon, moved > 0 ? $"{label} ({moved})" : label, active ? Theme.Accent : null, width: width))
+                this.showArmoury = armoury;
+            if (moved > 0)
+                ui.Tooltip($"{moved} {(moved == 1 ? "item" : "items")} will move here");
+        }
+
+        Tab("bags", FontAwesomeIcon.BoxOpen, "Inventory", armoury: false);
+        ImGui.SameLine(0, spacing);
+        Tab("armoury", FontAwesomeIcon.Tshirt, "Armoury chest", armoury: true);
+    }
+
+    /// <summary>The section to show. For the armoury chest this also draws one chip per section.</summary>
+    private OrganizeSection? PickSection(IReadOnlyList<OrganizeSection> sections)
+    {
+        if (!this.showArmoury)
+            return sections.FirstOrDefault(s => s.IsInventory);
+
+        var armoury = sections.Where(s => !s.IsInventory).ToList();
+        var current = armoury.Find(s => s.Name == this.armourySection) ?? armoury.FirstOrDefault();
+        using var spacing = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ui.S(2, 4));
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(9, 4));
+        foreach (var (index, option) in armoury.Index())
+        {
+            int? count = option.Moved > 0 ? option.Moved : null;
+            if (index > 0)
+            {
+                ImGui.SameLine();
+                if (ImGui.GetContentRegionAvail().X < ui.ChipWidth(option.Name, count))
+                    ImGui.NewLine();
+            }
+
+            if (ui.Chip(option.Name, count, option == current, Theme.Accent))
+            {
+                this.armourySection = option.Name;
+                current = option;
+            }
+        }
+
+        return current;
     }
 
     private void DrawGrid(ItemStack?[] slots, int[] groups, bool isInventory)
@@ -431,7 +472,7 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
             return;
 
         app.DrawIcon(stack.Def.IconId, stack.IsHq, min, max, alpha);
-        if (this.section == 0)
+        if (!this.showArmoury)
             draw.AddRect(min, max, Theme.ForGroup(group).Fade(alpha).U32(), rounding, ImDrawFlags.RoundCornersAll, 2 * app.Scale);
         else if (stack.Gearsets.Count > 0)
             draw.AddRect(min, max, Theme.Market.U32(), rounding, ImDrawFlags.RoundCornersAll, 2 * app.Scale);
@@ -452,7 +493,7 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
         ui.ItemName(stack.Def, stack.IsHq, stack.Quantity);
         if (stack.Def.IsGear)
             Widgets.Text($"Item level {stack.Def.ItemLevel}, {stack.Def.UiCategoryName}", Theme.Muted);
-        if (this.section == 0)
+        if (!this.showArmoury)
             Widgets.Text(group >= 0 && group < this.Settings.Groups.Count ? this.Settings.Groups[group].Label(app.Jobs) : "In no group, goes last", Theme.ForGroup(group));
         if (stack.Gearsets.Count > 0)
             Widgets.Text($"Gear set {string.Join(", ", stack.Gearsets)}", Theme.Market);

@@ -171,7 +171,7 @@ internal sealed class OverlayWindow : Window
         }
 
         if (obstacle is not null || review)
-            this.ui.Tooltip(obstacle ?? "Opens JunkAway so you can review the list first");
+            this.ui.Tooltip(obstacle?.Detail ?? "Opens JunkAway so you can review the list first");
         if (isMarket)
         {
             ImGui.SameLine();

@@ -26,6 +26,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private static readonly TimeSpan IdleScanInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AutoSellPatience = TimeSpan.FromSeconds(20);
 
+    private static readonly Obstacle AnotherRun = new("Already running", "Another run is in progress");
+
     private readonly ItemCatalog catalog = new();
     private readonly MarketService market = new();
     private readonly AutoRetainer autoRetainer = new();
@@ -44,12 +46,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private bool shopWasOpen;
     private DateTime? autoSellUntil;
     private DateTime? organizeAt;
-    private string? vendorObstacle;
-    private string? marketObstacle;
-    private string? discardObstacle;
-    private string? deliverObstacle;
-    private string? desynthObstacle;
-    private string? storeObstacle;
+    private Obstacle? vendorObstacle;
+    private Obstacle? marketObstacle;
+    private Obstacle? discardObstacle;
+    private Obstacle? deliverObstacle;
+    private Obstacle? desynthObstacle;
+    private Obstacle? storeObstacle;
 
     public App()
     {
@@ -141,10 +143,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.ConfigChanged();
     }
 
-    public string? WhyNot(CleanupAction action)
+    public Obstacle? WhyNot(CleanupAction action)
     {
         if (this.runner is not null)
-            return "Another run is in progress";
+            return AnotherRun;
         if (this.Config.PracticeMode)
             return null;
 
@@ -178,7 +180,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         });
     }
 
-    public string? WhyNotUpdatePrices => this.runner is not null ? "Another run is in progress" : this.marketObstacle;
+    public string? WhyNotUpdatePrices => this.runner is not null ? AnotherRun.Detail : this.marketObstacle?.Detail;
 
     public void UpdatePrices()
     {
@@ -186,7 +188,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             this.StartRun(new RepriceRunner(this));
     }
 
-    public string? WhyNotStore => this.runner is not null ? "Another run is in progress" : this.storeObstacle;
+    public string? WhyNotStore => this.runner is not null ? AnotherRun.Detail : this.storeObstacle?.Detail;
 
     public void StoreDuplicates()
     {
@@ -348,7 +350,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     private static string SectionName(InventoryType type) => type switch
     {
-        InventoryType.Inventory1 => "Inventory",
+        InventoryType.Inventory1 => OrganizeSection.InventoryName,
         InventoryType.ArmoryMainHand => "Main hand",
         InventoryType.ArmoryOffHand => "Off-hand",
         InventoryType.ArmoryHead => "Head",
@@ -457,17 +459,27 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     private void UpdateObstacles()
     {
-        var busy = GameUi.IsBusy ? "Not possible right now" : null;
-        this.vendorObstacle = busy ?? (GameActions.VendorSource == VendorSource.None ? "Open a vendor or your retainer first" : null);
-        this.marketObstacle = busy ?? (GameUi.IsOpen("RetainerSellList") || GameUi.IsOpen("RetainerList") ? null : "Open a summoning bell first");
+        var busy = GameUi.IsBusy
+            ? new Obstacle("Not possible right now", "Not possible in combat, while crafting, gathering or trading, in a cutscene, or between zones")
+            : null;
+        this.vendorObstacle = busy ?? (GameActions.VendorSource == VendorSource.None
+            ? new Obstacle("Open a vendor first", "Talk to a vendor who opens a shop window, or open a retainer's inventory")
+            : null);
+        this.marketObstacle = busy ?? (GameUi.IsOpen("RetainerSellList") || GameUi.IsOpen("RetainerList")
+            ? null
+            : new Obstacle("Open a summoning bell", "Use a summoning bell first, so that the list of your retainers is open"));
         this.discardObstacle = busy;
         this.deliverObstacle = !GrandCompany.CanDeliver
-            ? "Needs the rank of Sergeant Second Class in a Grand Company"
-            : busy ?? (GrandCompany.IsExpertDeliveryOpen ? null : "Open the expert delivery list at your Grand Company first");
-        this.desynthObstacle = busy ?? (Desynthesis.IsBlocked ? "Not possible while your character is busy or mounted" : null);
+            ? new Obstacle("Needs a higher rank", "Needs the rank of Sergeant Second Class in a Grand Company")
+            : busy ?? (GrandCompany.IsExpertDeliveryOpen
+                ? null
+                : new Obstacle("Open expert delivery", "Talk to the personnel officer of your Grand Company and open the expert delivery list"));
+        this.desynthObstacle = busy ?? (Desynthesis.IsBlocked
+            ? new Obstacle("Not possible right now", "Not possible while your character is busy or mounted")
+            : null);
         this.storeObstacle = busy ?? (StorageAccess.IsRetainerOpen || StorageAccess.IsSaddlebagOpen || GameUi.IsOpen("RetainerList")
             ? null
-            : "Open your saddlebag, a retainer's inventory or a summoning bell first");
+            : new Obstacle("Open your saddlebag", "Open your saddlebag, a retainer's inventory or a summoning bell first"));
     }
 
     private void UpdateAutomation()
