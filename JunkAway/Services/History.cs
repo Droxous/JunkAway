@@ -4,6 +4,7 @@ using JunkAway.Core;
 
 namespace JunkAway.Services;
 
+/// <param name="Gil">What it brought. For deliveries this counts company seals.</param>
 public sealed record HistoryEntry(
     DateTime Time, CleanupAction Action, uint ItemId, string Name, uint IconId, bool IsHq, int Quantity, long Gil, bool Practice, int? OldPrice = null)
 {

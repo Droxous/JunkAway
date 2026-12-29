@@ -46,21 +46,27 @@ internal sealed class MainWindow : Window
 internal sealed class OverlayWindow : Window
 {
     /// <summary>Game windows the overlay sticks to, and what can be done there.</summary>
-    private static readonly (string Name, CleanupAction Action)[] Anchors =
+    private static readonly (string Name, CleanupAction? Action, bool CanStore)[] Anchors =
     [
-        ("Shop", CleanupAction.Vendor),
-        ("RetainerSellList", CleanupAction.Market),
-        ("RetainerList", CleanupAction.Market),
-        ("InventoryRetainer", CleanupAction.Vendor),
-        ("InventoryRetainerLarge", CleanupAction.Vendor),
+        ("Shop", CleanupAction.Vendor, false),
+        ("RetainerSellList", CleanupAction.Market, false),
+        ("RetainerList", CleanupAction.Market, true),
+        ("InventoryRetainer", CleanupAction.Vendor, true),
+        ("InventoryRetainerLarge", CleanupAction.Vendor, true),
+        (GrandCompany.ListWindow, CleanupAction.Deliver, false),
+        (StorageAccess.SaddlebagWindow, null, true),
     ];
+
+    /// <summary>True while a game window is open that JunkAway has something to offer for.</summary>
+    public static bool IsAnchorOpen => Anchors.Any(a => GameUi.IsOpen(a.Name));
 
     private readonly App app;
     private readonly Widgets ui;
     private readonly Action openMain;
     private IDisposable? theme;
     private Vector2 position;
-    private CleanupAction action;
+    private CleanupAction? action;
+    private bool canStore;
 
     public OverlayWindow(App app, Action openMain)
         : base(
@@ -81,13 +87,14 @@ internal sealed class OverlayWindow : Window
         if (!this.app.Config.ShowOverlay || !this.app.IsReady)
             return false;
 
-        foreach (var (name, kind) in Anchors)
+        foreach (var (name, kind, storage) in Anchors)
         {
             var addon = GameUi.Get(name);
             if (addon == null)
                 continue;
             this.position = new Vector2(addon->X, addon->Y);
             this.action = kind;
+            this.canStore = storage;
             return true;
         }
 
@@ -115,31 +122,20 @@ internal sealed class OverlayWindow : Window
             return;
         }
 
-        var isMarket = this.action == CleanupAction.Market;
-        var count = isMarket ? this.app.Listings.Count : this.app.Verdicts.Count(v => v.Action == CleanupAction.Vendor && this.app.IsSelected(v));
-        var label = isMarket ? $"List {count} on market" : $"Sell {count} stacks";
-        if (this.app.Config.PracticeMode)
-            label += " (practice)";
-
-        if (this.ui.Button("run", FontAwesomeIcon.Play, label, Theme.ForAction(this.action), count > 0 && this.app.WhyNot(this.action) is null, filled: count > 0))
+        if (this.action is { } main)
         {
-            if (this.app.Config is { ConfirmRuns: true, PracticeMode: false })
-                this.openMain();
-            else
-                this.app.Start(this.action);
-        }
-
-        if (this.app.Config is { ConfirmRuns: true, PracticeMode: false })
-            this.ui.Tooltip("Opens JunkAway so you can review the list first");
-        if (isMarket)
-        {
+            this.DrawAction(main);
             ImGui.SameLine();
-            if (this.ui.Button("update", FontAwesomeIcon.Tags, "Update prices", Theme.Market, this.app.WhyNotUpdatePrices is null))
-                this.app.UpdatePrices();
-            this.ui.Tooltip("Adjusts everything that is already for sale to the current market");
         }
 
-        ImGui.SameLine();
+        if (this.canStore)
+        {
+            if (this.ui.Button("store", FontAwesomeIcon.BoxOpen, "Store duplicates", Theme.Accent, this.app.WhyNotStore is null))
+                this.app.StoreDuplicates();
+            this.ui.Tooltip("Moves items from your bags onto the stacks that are already stored here");
+            ImGui.SameLine();
+        }
+
         if (this.ui.IconButton("open", FontAwesomeIcon.List, "Review the list"))
             this.openMain();
     }
@@ -149,5 +145,39 @@ internal sealed class OverlayWindow : Window
         ImGui.PopStyleVar();
         this.theme?.Dispose();
         this.theme = null;
+    }
+
+    private void DrawAction(CleanupAction main)
+    {
+        var isMarket = main == CleanupAction.Market;
+        var count = isMarket ? this.app.Listings.Count : this.app.Verdicts.Count(v => v.Action == main && this.app.IsSelected(v));
+        var label = main switch
+        {
+            CleanupAction.Market => $"List {count} on market",
+            CleanupAction.Deliver => $"Deliver {count} for seals",
+            _ => $"Sell {count} stacks",
+        };
+        var review = !this.app.Config.PracticeMode && (this.app.Config.ConfirmRuns || main == CleanupAction.Deliver);
+        var obstacle = this.app.WhyNot(main);
+        if (this.app.Config.PracticeMode)
+            label += " (practice)";
+
+        if (this.ui.Button("run", FontAwesomeIcon.Play, label, Theme.ForAction(main), count > 0 && obstacle is null, filled: count > 0))
+        {
+            if (review)
+                this.openMain();
+            else
+                this.app.Start(main);
+        }
+
+        if (obstacle is not null || review)
+            this.ui.Tooltip(obstacle ?? "Opens JunkAway so you can review the list first");
+        if (isMarket)
+        {
+            ImGui.SameLine();
+            if (this.ui.Button("update", FontAwesomeIcon.Tags, "Update prices", Theme.Market, this.app.WhyNotUpdatePrices is null))
+                this.app.UpdatePrices();
+            this.ui.Tooltip("Adjusts everything that is already for sale to the current market");
+        }
     }
 }

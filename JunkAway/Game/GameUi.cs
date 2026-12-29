@@ -49,6 +49,19 @@ internal static unsafe class GameUi
         return true;
     }
 
+    /// <summary>Presses a button of a window. Returns false when it is disabled.</summary>
+    public static bool Click(AtkUnitBase* addon, AtkComponentButton* button)
+    {
+        if (button == null || !button->IsEnabled || button->OwnerNode == null)
+            return false;
+
+        var click = button->OwnerNode->AtkResNode.AtkEventManager.Event;
+        if (click == null)
+            return false;
+        addon->ReceiveEvent(click->State.EventType, (int)click->Param, click);
+        return true;
+    }
+
     public static bool SelectRetainer(uint index)
     {
         var addon = Get("RetainerList");
@@ -109,18 +122,17 @@ internal static unsafe class GameUi
         return true;
     }
 
-    /// <summary>Picks the entry of an open selection menu that shows the given Addon sheet text.</summary>
+    /// <summary>Picks the entry of an open selection menu that is made from the given Addon sheet text.</summary>
     public static bool SelectMenuEntry(uint addonTextRow)
     {
         var addon = (AddonSelectString*)Get("SelectString");
         if (addon == null)
             return false;
 
-        var wanted = Svc.Data.GetExcelSheet<Addon>().GetRow(addonTextRow).Text.ExtractText().Trim();
         ref var menu = ref addon->PopupMenu.PopupMenu;
         for (var i = 0; i < menu.EntryCount; i++)
         {
-            if (string.Equals(menu.EntryNames[i].ExtractText().Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+            if (MatchesTemplate(menu.EntryNames[i].ExtractText(), addonTextRow))
                 return Send("SelectString", i);
         }
 

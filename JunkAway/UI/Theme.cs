@@ -23,6 +23,8 @@ internal static class Theme
     public static readonly Vector4 Vendor = Rgb(0xF0B95B);
     public static readonly Vector4 Market = Rgb(0x55C9A6);
     public static readonly Vector4 Discard = Rgb(0xEC7368);
+    public static readonly Vector4 Deliver = Rgb(0xE58FC0);
+    public static readonly Vector4 Desynth = Rgb(0x5BBFE8);
     public static readonly Vector4 Keep = Rgb(0x8792A3);
     public static readonly Vector4 Locked = Rgb(0xB79CF5);
     public static readonly Vector4 HighQuality = Rgb(0xF3D27A);
@@ -39,6 +41,8 @@ internal static class Theme
         CleanupAction.Vendor => Vendor,
         CleanupAction.Market => Market,
         CleanupAction.Discard => Discard,
+        CleanupAction.Deliver => Deliver,
+        CleanupAction.Desynth => Desynth,
         _ => Keep,
     };
 

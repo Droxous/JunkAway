@@ -24,7 +24,7 @@ public static class MarketPlanner
 
         foreach (var verdict in candidates)
         {
-            var remaining = verdict.Stack.Quantity;
+            var remaining = verdict.Quantity;
             var used = perItem.GetValueOrDefault(verdict.Stack.RuleKey);
             while (remaining > 0 && used < limit)
             {

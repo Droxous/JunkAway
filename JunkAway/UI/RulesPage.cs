@@ -15,10 +15,15 @@ internal sealed class RulesPage(IApp app, Widgets ui)
     private string searched = string.Empty;
     private IReadOnlyList<ItemDef> results = [];
 
+    private string? notice;
+    private DateTime noticeUntil;
+    private ItemRules? offered;
+
     public void Draw()
     {
-        ui.Heading("Locks & rules", "Locked items are never sold, listed or discarded, whatever else is configured. You can also right-click any item in your inventory.");
+        ui.Heading("Locks & rules", "Locked items always stay with you, whatever else is configured. You can also right-click any item in your inventory.");
         this.DrawSearch();
+        this.DrawImport();
         ImGui.Dummy(ui.S(0, 2));
 
         var suggestions = app.Verdicts
@@ -45,6 +50,7 @@ internal sealed class RulesPage(IApp app, Widgets ui)
     {
         ImGui.SetNextItemWidth(320 * app.Scale);
         ImGui.InputTextWithHint("##search", "Find any item to lock it or add a rule", ref this.search, 64);
+        this.DrawSharing();
         if (this.search.Trim().Length < 3)
             return;
 
@@ -71,17 +77,29 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         foreach (var def in this.results)
         {
             using var id = ImRaii.PushId(def.Id.ToString());
-            this.DrawItemLabel(def, false, 220);
-            ImGui.SameLine(ImGui.GetContentRegionMax().X - (200 * app.Scale));
-            this.DrawRuleCombo(def.Id, false);
+            this.DrawItemLabel(def, false, 260);
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - (200 * app.Scale) - ImGui.GetFrameHeight());
+            this.DrawRuleCombo(def, false);
+            this.DrawKeepButton(def.Id);
         }
     }
 
     private void DrawRules()
     {
-        var rules = app.Config.Cleanup.Rules.Entries;
-        ui.SectionTitle($"Your rules ({rules.Count})");
-        if (rules.Count == 0)
+        var rules = app.Config.Cleanup.Rules;
+
+        // An amount to keep counts for both qualities, so it only needs a row of its own when neither has a rule.
+        var rows = rules.Entries
+            .Select(entry => (entry.Key, Rule: (ItemRule?)entry.Value, Split: ItemRules.Split(entry.Key)))
+            .Concat(rules.KeepAtLeast.Keys
+                .Where(itemId => rules.Find(itemId, false) is null && rules.Find(itemId, true) is null)
+                .Select(itemId => (Key: ItemRules.Key(itemId, false), Rule: (ItemRule?)null, Split: (ItemId: itemId, Hq: false))))
+            .Select(row => (row.Key, row.Rule, row.Split.Hq, Def: app.FindItem(row.Split.ItemId)))
+            .OrderBy(row => row.Rule?.Action ?? (RuleAction)int.MaxValue)
+            .ThenBy(row => row.Def?.Name, StringComparer.CurrentCulture)
+            .ToList();
+        ui.SectionTitle($"Your rules ({rows.Count})");
+        if (rows.Count == 0)
         {
             Widgets.Wrapped("Nothing yet. Lock an item to keep it safe, or tell JunkAway to always sell something.", Theme.Muted);
             return;
@@ -91,12 +109,6 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         if (!list)
             return;
 
-        var rows = rules
-            .Select(entry => (entry.Key, Rule: entry.Value, Split: ItemRules.Split(entry.Key)))
-            .Select(row => (row.Key, row.Rule, row.Split.Hq, Def: app.FindItem(row.Split.ItemId)))
-            .OrderBy(row => row.Rule.Action)
-            .ThenBy(row => row.Def?.Name, StringComparer.CurrentCulture)
-            .ToList();
         foreach (var (key, rule, hq, def) in rows)
         {
             using var id = ImRaii.PushId(key.ToString());
@@ -108,19 +120,29 @@ internal sealed class RulesPage(IApp app, Widgets ui)
             }
 
             var comboWidth = 180 * app.Scale;
-            this.DrawItemLabel(def, hq, 180 + 40);
-            var right = ImGui.GetContentRegionMax().X;
-            ImGui.SameLine(right - comboWidth - ImGui.GetFrameHeight());
-            this.DrawRuleCombo(def.Id, hq);
+            this.DrawItemLabel(def, hq, 180 + 70);
+            var left = ImGui.GetContentRegionMax().X - comboWidth - (ImGui.GetFrameHeight() * 2);
+            ImGui.SameLine(left);
+            this.DrawRuleCombo(def, hq);
+            this.DrawKeepButton(def.Id);
             ImGui.SameLine(0, 0);
             if (ui.IconButton("remove", FontAwesomeIcon.Times, "Remove this rule"))
+            {
+                rules.SetAmountToKeep(def.Id, 0);
                 app.SetRule(def.Id, hq, null);
+            }
 
-            if (rule.Action != RuleAction.Market)
+            if (rules.AmountToKeep(def.Id) > 0 && rule?.Action != RuleAction.Lock)
+            {
+                ImGui.SetCursorPosX(left);
+                ui.AmountToKeep(def.Id, comboWidth);
+            }
+
+            if (rule?.Action != RuleAction.Market)
                 continue;
 
             var minimum = rule.MinUnitPrice;
-            ImGui.SetCursorPosX(right - comboWidth - ImGui.GetFrameHeight());
+            ImGui.SetCursorPosX(left);
             ImGui.SetNextItemWidth(comboWidth);
             if (ImGui.InputInt("##minimum", ref minimum, 0, 0, minimum == 0 ? "no minimum price" : "at least %d gil"))
             {
@@ -195,12 +217,130 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         ui.Tooltip(def.Name);
     }
 
-    private void DrawRuleCombo(uint itemId, bool hq)
+    private void DrawKeepButton(uint itemId)
     {
-        var current = app.Config.Cleanup.Rules.Find(itemId, hq)?.Action;
+        ImGui.SameLine(0, 0);
+        var amount = app.Config.Cleanup.Rules.AmountToKeep(itemId);
+        if (ui.IconButton("keep", FontAwesomeIcon.LayerGroup, amount > 0 ? $"You always keep {amount:N0} of these" : "Always keep some of these", amount > 0 ? Theme.Accent : null))
+            ImGui.OpenPopup("keep");
+
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(8, 8));
+        using var popup = ImRaii.Popup("keep");
+        if (popup)
+            ui.AmountToKeep(itemId, 200 * app.Scale);
+    }
+
+    /// <summary>Buttons at the end of the line that turn rules into text and back.</summary>
+    private void DrawSharing()
+    {
+        var rules = app.Config.Cleanup.Rules;
+        var width = 110 * app.Scale;
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        if (this.notice is not null && DateTime.UtcNow < this.noticeUntil)
+        {
+            ImGui.SameLine();
+            ImGui.AlignTextToFramePadding();
+            Widgets.Text(this.notice, Theme.Muted);
+        }
+
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - (width * 2) - spacing);
+        if (ui.Button("export", FontAwesomeIcon.Copy, "Export", enabled: rules.Entries.Count + rules.KeepAtLeast.Count > 0, width: width))
+        {
+            ImGui.SetClipboardText(RuleShare.Export(rules));
+            this.Notify("Copied, ready to paste");
+        }
+
+        ui.Tooltip("Copies your locks, rules and amounts to keep as text, to send to a friend or to keep as a backup. Your own characters already share them.");
+        ImGui.SameLine();
+        if (ui.Button("import", FontAwesomeIcon.Paste, "Import", width: width))
+        {
+            this.offered = RuleShare.Import(ImGui.GetClipboardText(), id => app.FindItem(id) is not null);
+            if (this.offered is null)
+                this.Notify("No JunkAway rules in the clipboard");
+        }
+
+        ui.Tooltip("Reads rules from the clipboard. You see what is in there before anything changes.");
+    }
+
+    private void Notify(string text)
+    {
+        this.notice = text;
+        this.noticeUntil = DateTime.UtcNow.AddSeconds(4);
+    }
+
+    private void DrawImport()
+    {
+        const string title = "Import rules";
+        if (this.offered is not { } theirs)
+            return;
+
+        if (!ImGui.IsPopupOpen(title))
+            ImGui.OpenPopup(title);
+
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(18, 16));
+        ImGui.SetNextWindowPos(ImGui.GetWindowPos() + (ImGui.GetWindowSize() / 2), ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+        using var popup = ImRaii.PopupModal(title, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoTitleBar);
+        if (!popup)
+            return;
+
+        ui.Heading("Import these rules?");
+        foreach (var group in theirs.Entries.Values.GroupBy(r => r.Action).OrderBy(g => g.Key))
+        {
+            var color = group.Key switch
+            {
+                RuleAction.Lock => Theme.Locked,
+                RuleAction.Vendor => Theme.Vendor,
+                RuleAction.Market => Theme.Market,
+                RuleAction.Discard => Theme.Discard,
+                RuleAction.Deliver => Theme.Deliver,
+                _ => Theme.Desynth,
+            };
+            Widgets.Text($"{RuleMenu.Label(group.Key)}: {group.Count():N0}", color);
+        }
+
+        if (theirs.KeepAtLeast.Count > 0)
+            Widgets.Text($"Amounts to keep: {theirs.KeepAtLeast.Count:N0}", Theme.Text);
+
+        var mine = app.Config.Cleanup.Rules;
+        var conflicts = RuleShare.CountConflicts(mine, theirs);
+        Widgets.Text(
+            conflicts == 0 ? "Adding them changes none of your own rules." : $"Adding them changes {conflicts:N0} of your own rules. Your locks stay in any case.",
+            Theme.Muted);
+
+        var width = 150 * app.Scale;
+        void Finish()
+        {
+            this.offered = null;
+            ImGui.CloseCurrentPopup();
+        }
+
+        if (ui.Button("add", FontAwesomeIcon.Plus, "Add to mine", Theme.Accent, width: width, filled: true))
+        {
+            RuleShare.Merge(mine, theirs);
+            app.ConfigChanged();
+            Finish();
+        }
+
+        ImGui.SameLine();
+        if (ui.Button("replace", FontAwesomeIcon.ExchangeAlt, "Replace mine", Theme.Discard, width: width))
+        {
+            app.Config.Cleanup.Rules = theirs;
+            app.ConfigChanged();
+            Finish();
+        }
+
+        ui.Tooltip("Removes all of your own rules first, including your locks.");
+        ImGui.SameLine();
+        if (ui.Button("cancel", FontAwesomeIcon.Times, "Cancel", Theme.Muted, width: width))
+            Finish();
+    }
+
+    private void DrawRuleCombo(ItemDef def, bool hq)
+    {
+        var current = app.Config.Cleanup.Rules.Find(def.Id, hq)?.Action;
         ImGui.SetNextItemWidth(180 * app.Scale);
         using var combo = ImRaii.Combo("##rule", RuleMenu.Label(current));
         if (combo)
-            RuleMenu.Draw(current, action => app.SetRule(itemId, hq, action));
+            RuleMenu.Draw(def, current, action => app.SetRule(def.Id, hq, action));
     }
 }

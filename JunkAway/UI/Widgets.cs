@@ -146,10 +146,14 @@ internal sealed class Widgets(IApp app)
         draw.AddText(origin + padding, color.U32(), text);
     }
 
+    public float ChipWidth(string label, int? count) => ImGui.CalcTextSize(ChipText(label, count)).X + (ImGui.GetStyle().FramePadding.X * 2);
+
+    private static string ChipText(string label, int? count) => count is null ? label : $"{label}  {count}";
+
     /// <summary>One option of a row of mutually exclusive filters.</summary>
     public bool Chip(string label, int? count, bool active, Vector4 color)
     {
-        var text = count is null ? label : $"{label}  {count}";
+        var text = ChipText(label, count);
         using var colors = ImRaii.PushColor(ImGuiCol.Button, active ? color.Fade(0.22f) : Vector4.Zero)
             .Push(ImGuiCol.ButtonHovered, color.Fade(active ? 0.28f : 0.12f))
             .Push(ImGuiCol.ButtonActive, color.Fade(0.34f))
@@ -197,6 +201,21 @@ internal sealed class Widgets(IApp app)
             ImGui.SameLine();
             Text(unit, Theme.Faint);
         }
+    }
+
+    /// <summary>Asks how many of an item should always stay. Zero means that any amount may go.</summary>
+    public void AmountToKeep(uint itemId, float width)
+    {
+        var rules = app.Config.Cleanup.Rules;
+        var amount = rules.AmountToKeep(itemId);
+        ImGui.SetNextItemWidth(width);
+        if (ImGui.InputInt("##keep", ref amount, 0, 0, amount == 0 ? "no minimum to keep" : "always keep %d"))
+        {
+            rules.SetAmountToKeep(itemId, amount);
+            app.ConfigChanged();
+        }
+
+        this.Tooltip("At least this many always stay with you, normal and high quality counted together. Only the rest is sold, discarded or stored. Click to edit.");
     }
 
     public void EnumCombo<T>(string id, T value, Func<T, string> name, Action<T> set, float width)

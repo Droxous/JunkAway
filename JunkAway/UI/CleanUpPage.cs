@@ -15,6 +15,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         Vendor,
         Market,
         Discard,
+        Seals,
+        Desynth,
         Protected,
         Kept,
     }
@@ -48,6 +50,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         CleanupAction.Vendor => Filter.Vendor,
         CleanupAction.Market => Filter.Market,
         CleanupAction.Discard => Filter.Discard,
+        CleanupAction.Deliver => Filter.Seals,
+        CleanupAction.Desynth => Filter.Desynth,
         _ => verdict.Protections.Count > 0 ? Filter.Protected : Filter.Kept,
     };
 
@@ -59,6 +63,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         CleanupAction.Vendor => "Vendor",
         CleanupAction.Market => "Market",
         CleanupAction.Discard => "Discard",
+        CleanupAction.Deliver => "Seals",
+        CleanupAction.Desynth => "Desynthesize",
         _ when verdict.Protections.Any(p => p.Kind == ProtectionKind.Locked) => "Locked",
         _ when verdict.Protections.Count > 0 => "Protected",
         _ => "Keep",
@@ -67,12 +73,64 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
     private void DrawCards()
     {
         var spacing = 12 * app.Scale;
-        var width = (ImGui.GetContentRegionAvail().X - (spacing * 2)) / 3;
+        var available = ImGui.GetContentRegionAvail().X;
+        var width = (available - (spacing * 2)) / 3;
         this.DrawCard(CleanupAction.Vendor, FontAwesomeIcon.Store, "Sell to vendor", width);
         ImGui.SameLine(0, spacing);
         this.DrawCard(CleanupAction.Market, FontAwesomeIcon.BalanceScale, "List on market", width);
         ImGui.SameLine(0, spacing);
         this.DrawCard(CleanupAction.Discard, FontAwesomeIcon.TrashAlt, "Discard", width);
+
+        // Only for gear, and not everyone uses them, so these stay away until there is something to do.
+        var extras = new[] { CleanupAction.Deliver, CleanupAction.Desynth }.Where(a => app.Verdicts.Any(v => v.Action == a)).ToList();
+        for (var i = 0; i < extras.Count; i++)
+        {
+            if (i > 0)
+                ImGui.SameLine(0, spacing);
+            this.DrawStrip(extras[i], (available - (spacing * (extras.Count - 1))) / extras.Count);
+        }
+    }
+
+    private void DrawStrip(CleanupAction action, float width)
+    {
+        var color = Theme.ForAction(action);
+        var isDelivery = action == CleanupAction.Deliver;
+        var selected = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).ToList();
+        var obstacle = app.WhyNot(action);
+
+        using var id = ImRaii.PushId((int)action);
+        using var background = ImRaii.PushColor(ImGuiCol.ChildBg, Theme.Panel);
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(14, 8));
+        var height = ImGui.GetFrameHeight() + (16 * app.Scale);
+        using var strip = ImRaii.Child("strip", new Vector2(width, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar);
+        if (!strip)
+            return;
+
+        ImGui.AlignTextToFramePadding();
+        ui.Icon(isDelivery ? FontAwesomeIcon.Medal : FontAwesomeIcon.Recycle, color);
+        ImGui.SameLine();
+        Widgets.Text(isDelivery ? "Grand Company" : "Desynthesis", Theme.Muted);
+        if (isDelivery)
+        {
+            ImGui.SameLine();
+            Widgets.Text($"{selected.Sum(v => v.Value):N0} seals", selected.Count > 0 ? Theme.Text : Theme.Faint);
+        }
+
+        var buttonWidth = 130 * app.Scale;
+        var enabled = selected.Count > 0 && obstacle is null;
+        ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
+        if (ui.Button("start", FontAwesomeIcon.Play, isDelivery ? $"Deliver {selected.Count}" : $"Desynth {selected.Count}", color, enabled, buttonWidth, filled: enabled))
+            this.Begin(action);
+        ui.Tooltip(obstacle ?? (isDelivery ? "Hand gear in to your Grand Company for seals" : "Break gear down for materials"));
+    }
+
+    private void Begin(CleanupAction action)
+    {
+        // Practice is harmless. What cannot be bought back always deserves a second look.
+        if (!app.Config.PracticeMode && (app.Config.ConfirmRuns || action is not (CleanupAction.Vendor or CleanupAction.Market)))
+            this.confirming = action;
+        else
+            app.Start(action);
     }
 
     private void DrawCard(CleanupAction action, FontAwesomeIcon icon, string title, float width)
@@ -136,13 +194,7 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         }
 
         if (ui.Button("start", FontAwesomeIcon.Play, label, color, count > 0 && obstacle is null, buttonWidth, filled: count > 0 && obstacle is null))
-        {
-            // Practice is harmless, and discarding is the one thing that always deserves a second look.
-            if (!app.Config.PracticeMode && (app.Config.ConfirmRuns || action == CleanupAction.Discard))
-                this.confirming = action;
-            else
-                app.Start(action);
-        }
+            this.Begin(action);
     }
 
     private void DrawRun(RunView run)
@@ -163,6 +215,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
                     summary += $", {run.Skipped} skipped";
                 if (run.Gil > 0)
                     summary += $", {Widgets.Gil(run.Gil)}";
+                if (run.Seals > 0)
+                    summary += $", {run.Seals:N0} seals";
                 Widgets.Text(summary, Theme.Text);
                 ImGui.SameLine();
                 Widgets.Text(run.IsRunning || run.IsError ? run.Status : "Finished", Theme.Muted);
@@ -194,22 +248,26 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
 
         ImGui.SetNextItemWidth(190 * app.Scale);
         ImGui.InputTextWithHint("##search", "Search items", ref this.search, 64);
-        ImGui.SameLine(0, 12 * app.Scale);
 
         using var spacing = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ui.S(4, 8));
         (Filter Filter, Vector4 Color)[] chips =
         [
             (Filter.All, Theme.Accent), (Filter.Vendor, Theme.Vendor), (Filter.Market, Theme.Market),
-            (Filter.Discard, Theme.Discard), (Filter.Protected, Theme.Locked), (Filter.Kept, Theme.Keep),
+            (Filter.Discard, Theme.Discard), (Filter.Seals, Theme.Deliver), (Filter.Desynth, Theme.Desynth), (Filter.Protected, Theme.Locked), (Filter.Kept, Theme.Keep),
         ];
         foreach (var (option, color) in chips)
         {
-            if (ui.Chip(option.ToString(), option == Filter.All ? app.Verdicts.Count : this.counts.GetValueOrDefault(option), this.filter == option, color))
-                this.filter = option;
-            ImGui.SameLine();
-        }
+            var count = option == Filter.All ? app.Verdicts.Count : this.counts.GetValueOrDefault(option);
+            if (count == 0 && this.filter != option && option != Filter.All)
+                continue;
 
-        ImGui.NewLine();
+            // Continue on the same line as long as there is room.
+            ImGui.SameLine();
+            if (ImGui.GetContentRegionAvail().X < ui.ChipWidth(option.ToString(), count))
+                ImGui.NewLine();
+            if (ui.Chip(option.ToString(), count, this.filter == option, color))
+                this.filter = option;
+        }
     }
 
     private void DrawTable()
@@ -376,18 +434,22 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         if (ui.IconButton(
                 "lock",
                 locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                locked ? "Unlock" : "Lock, so it is never sold, listed or discarded",
+                locked ? "Unlock" : "Lock, so it always stays with you",
                 locked ? Theme.Locked : null))
             app.SetRule(def.Id, hq, locked ? null : RuleAction.Lock);
 
         ImGui.SameLine(0, 0);
-        if (ui.IconButton("more", FontAwesomeIcon.EllipsisV, "Always do something specific with this item", verdict.Rule is { Action: not RuleAction.Lock } ? Theme.Accent : null))
+        if (ui.IconButton("more", FontAwesomeIcon.EllipsisV, "Always do something specific with this item, or always keep some", verdict.Rule is { Action: not RuleAction.Lock } || app.Config.Cleanup.Rules.AmountToKeep(def.Id) > 0 ? Theme.Accent : null))
             ImGui.OpenPopup("rule");
 
         using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(8, 8)).Push(ImGuiStyleVar.ItemSpacing, ui.S(8, 6));
         using var popup = ImRaii.Popup("rule");
-        if (popup)
-            RuleMenu.Draw(verdict.Rule?.Action, action => app.SetRule(def.Id, hq, action));
+        if (!popup)
+            return;
+
+        RuleMenu.Draw(def, verdict.Rule?.Action, action => app.SetRule(def.Id, hq, action));
+        ImGui.Separator();
+        ui.AmountToKeep(def.Id, 200 * app.Scale);
     }
 
     private void DrawDetails(Verdict verdict)
@@ -412,6 +474,10 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         }
 
         Line("Vendor pays", stack.CanSellToVendor ? $"{Widgets.Gil(stack.VendorUnitPrice)} each" : "not interested");
+        if (stack.CanDeliver)
+            Line("Grand Company pays", $"{stack.Def.ExpertDeliverySeals:N0} seals");
+        if (verdict.Reserved > 0)
+            Line("Leaves your bags", $"{verdict.Quantity:N0} of {stack.Quantity:N0}");
         if (!stack.Def.Marketable)
         {
             Line("Market", "cannot be listed");
@@ -464,6 +530,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         {
             CleanupAction.Vendor => $"Sell {items.Count} stacks to a vendor?",
             CleanupAction.Market => $"Create {app.Listings.Count} market listings?",
+            CleanupAction.Deliver => $"Hand in {items.Count} pieces of gear for {items.Sum(v => v.Value):N0} seals?",
+            CleanupAction.Desynth => $"Desynthesize {items.Count} pieces of gear?",
             _ => $"Discard {items.Count} stacks for good?",
         });
         Widgets.Text(
@@ -471,9 +539,11 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             {
                 CleanupAction.Vendor => "You can buy back the last ten sales until you leave the vendor.",
                 CleanupAction.Market => "Please do not use the retainer windows until it is done.",
+                CleanupAction.Deliver => "Gear you hand in cannot be recovered.",
+                CleanupAction.Desynth => "Desynthesized gear cannot be recovered.",
                 _ => "Discarded items cannot be recovered.",
             },
-            action == CleanupAction.Discard ? Theme.Discard : Theme.Muted);
+            action is CleanupAction.Vendor or CleanupAction.Market ? Theme.Muted : Theme.Discard);
 
         var rowHeight = ImGui.GetTextLineHeightWithSpacing();
         using (var list = ImRaii.Child("list", new Vector2(420 * app.Scale, rowHeight * Math.Min(items.Count, 10))))
@@ -482,10 +552,10 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             {
                 foreach (var verdict in items)
                 {
-                    ui.ItemName(verdict.Stack.Def, verdict.Stack.IsHq, verdict.Stack.Quantity);
+                    ui.ItemName(verdict.Stack.Def, verdict.Stack.IsHq, verdict.Quantity);
                     if (verdict.Value <= 0)
                         continue;
-                    var text = Widgets.ShortGil(verdict.Value);
+                    var text = action == CleanupAction.Deliver ? $"{verdict.Value:N0} seals" : Widgets.ShortGil(verdict.Value);
                     ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.CalcTextSize(text).X);
                     Widgets.Text(text, Theme.Muted);
                 }
@@ -517,12 +587,27 @@ internal static class RuleMenu
         RuleAction.Vendor => "Always sell to vendor",
         RuleAction.Market => "Always list on market",
         RuleAction.Discard => "Always discard",
+        RuleAction.Deliver => "Always hand in for seals",
+        RuleAction.Desynth => "Always desynthesize",
         _ => "Decide automatically",
     };
 
-    public static void Draw(RuleAction? current, Action<RuleAction?> set)
+    /// <summary>What can be chosen for an item. Things that only work with some gear show up only there.</summary>
+    public static IEnumerable<RuleAction> Options(ItemDef? def)
     {
-        foreach (var option in new RuleAction?[] { null, RuleAction.Lock, RuleAction.Vendor, RuleAction.Market, RuleAction.Discard })
+        yield return RuleAction.Lock;
+        yield return RuleAction.Vendor;
+        yield return RuleAction.Market;
+        yield return RuleAction.Discard;
+        if (def is { CanBeDelivered: true })
+            yield return RuleAction.Deliver;
+        if (def is { CanBeDesynthesized: true })
+            yield return RuleAction.Desynth;
+    }
+
+    public static void Draw(ItemDef def, RuleAction? current, Action<RuleAction?> set)
+    {
+        foreach (var option in Options(def).Cast<RuleAction?>().Prepend(null))
         {
             if (ImGui.Selectable(Label(option), option == current))
                 set(option);

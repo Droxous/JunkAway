@@ -25,7 +25,7 @@ internal sealed class VendorRunner : Runner
             foreach (var wait in WaitFor(() => !GameActions.IsVendorBusy, 5))
                 yield return wait;
 
-            if (this.Host.Revalidate(target) is not { } verdict)
+            if (this.Host.Revalidate(target, target.Quantity) is not { } verdict)
             {
                 this.Skip(stack, "changed, unticked or protected since the run was planned");
                 continue;
@@ -34,9 +34,25 @@ internal sealed class VendorRunner : Runner
             stack = verdict.Stack;
             if (this.Practice)
             {
-                this.Succeed(stack, CleanupAction.Vendor, stack.Quantity, verdict.VendorTotal);
+                this.Succeed(stack, CleanupAction.Vendor, target.Quantity, target.Value);
                 yield return this.Pause;
                 continue;
+            }
+
+            if (target.Reserved > 0)
+            {
+                ItemStack? part = null;
+                foreach (var wait in this.SplitOff(stack, target.Quantity, p => part = p))
+                    yield return wait;
+                if (part is null || this.Host.Revalidate(verdict with { Stack = part }, part.Quantity) is not { } split)
+                {
+                    this.Fail(stack, "the part to keep could not be split off, which needs a free bag slot");
+                    yield return this.Pause;
+                    continue;
+                }
+
+                verdict = split;
+                stack = split.Stack;
             }
 
             if (GameActions.VendorSource == VendorSource.None)

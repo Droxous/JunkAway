@@ -135,6 +135,16 @@ public sealed record ItemDef
     /// <summary>Grand Company seals paid for one of these through expert delivery, or zero.</summary>
     public int ExpertDeliverySeals { get; init; }
 
+    /// <summary>ClassJob row of the crafter who can desynthesize this, or zero.</summary>
+    public uint DesynthJobId { get; init; }
+
+    /// <summary>Aetherial gear has a high number, but is as common as green gear.</summary>
+    public int EffectiveRarity => this.Rarity == 7 ? 2 : this.Rarity;
+
+    public bool CanBeDesynthesized => this.IsGear && this.DesynthJobId > 0;
+
+    public bool CanBeDelivered => this.IsGear && this.ExpertDeliverySeals > 0;
+
     public bool IsGear => this.Slot is not null && this.Kind != ItemKind.SoulCrystal;
 }
 
@@ -190,6 +200,10 @@ public sealed record ItemStack
         this.Def.Marketable
         && !this.IsCollectable
         && (!this.Def.IsGear || (this.Spiritbond == 0 && this.Condition >= FullCondition));
+
+    public bool CanDeliver => this.Def.CanBeDelivered;
+
+    public bool CanDesynth => this.Def.CanBeDesynthesized;
 
     public bool CanDiscard => !this.Def.Indisposable;
 

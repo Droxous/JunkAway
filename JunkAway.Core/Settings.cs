@@ -1,20 +1,27 @@
 namespace JunkAway.Core;
 
+/// <summary>Stored by number, so new values go to the end.</summary>
 public enum CleanupAction
 {
     Keep,
     Vendor,
     Market,
     Discard,
+
+    /// <summary>Hand over to the Grand Company for seals.</summary>
+    Deliver,
+    Desynth,
 }
 
-/// <summary>What the player wants to happen with one specific item.</summary>
+/// <summary>What the player wants to happen with one specific item. Stored by number, so new values go to the end.</summary>
 public enum RuleAction
 {
     Lock,
     Vendor,
     Market,
     Discard,
+    Deliver,
+    Desynth,
 }
 
 public sealed class ItemRule
@@ -30,7 +37,12 @@ public sealed class ItemRules
 {
     public const uint HqOffset = 1_000_000;
 
+    public const int MaxAmountToKeep = 99_999;
+
     public Dictionary<uint, ItemRule> Entries { get; set; } = [];
+
+    /// <summary>Amounts that always stay with the player, by item. Both qualities count together.</summary>
+    public Dictionary<uint, int> KeepAtLeast { get; set; } = [];
 
     public static uint Key(uint itemId, bool hq) => hq ? itemId + HqOffset : itemId;
 
@@ -46,6 +58,16 @@ public sealed class ItemRules
             return new ItemRule { Action = RuleAction.Lock };
 
         return this.Entries.GetValueOrDefault(Key(itemId, hq));
+    }
+
+    public int AmountToKeep(uint itemId) => this.KeepAtLeast.GetValueOrDefault(itemId);
+
+    public void SetAmountToKeep(uint itemId, int amount)
+    {
+        if (amount > 0)
+            this.KeepAtLeast[itemId] = Math.Min(amount, MaxAmountToKeep);
+        else
+            this.KeepAtLeast.Remove(itemId);
     }
 
     /// <summary>Sets or, with null, clears the rule for an item.</summary>
@@ -86,6 +108,12 @@ public sealed class KindPolicy
     public bool Market { get; set; }
 
     public bool Discard { get; set; }
+
+    /// <summary>Only has an effect on gear.</summary>
+    public bool Deliver { get; set; }
+
+    /// <summary>Only has an effect on gear.</summary>
+    public bool Desynth { get; set; }
 }
 
 public enum UndercutMode
@@ -172,6 +200,21 @@ public sealed class CleanupSettings
     /// <summary>Refuse to vendor anything automatically that would earn at least this much on the market.</summary>
     public int VendorGuard { get; set; } = 5000;
 
+    /// <summary>What a company seal is worth to the player, to compare deliveries with vendor prices.</summary>
+    public float GilPerSeal { get; set; } = 1;
+
+    /// <summary>Leave gear alone that can no longer raise the desynthesis skill.</summary>
+    public bool DesynthOnlyForSkill { get; set; }
+
+    public static bool IsGearKind(ItemKind kind) => kind is ItemKind.Weapon or ItemKind.Tool or ItemKind.Armor or ItemKind.Accessory;
+
+    /// <summary>Settings from before deliveries existed get the same default as new ones.</summary>
+    public void EnableDeliveries()
+    {
+        foreach (var (kind, policy) in this.Policies)
+            policy.Deliver |= IsGearKind(kind) && policy.Vendor;
+    }
+
     public KindPolicy PolicyFor(ItemKind kind)
     {
         if (!this.Policies.TryGetValue(kind, out var policy))
@@ -182,7 +225,7 @@ public sealed class CleanupSettings
 
     public static KindPolicy DefaultPolicy(ItemKind kind) => kind switch
     {
-        ItemKind.Weapon or ItemKind.Tool or ItemKind.Armor or ItemKind.Accessory => new() { Vendor = true, Market = true },
+        _ when IsGearKind(kind) => new() { Vendor = true, Market = true, Deliver = true },
         ItemKind.Treasure => new() { Vendor = true },
         ItemKind.Furnishing or ItemKind.Minion or ItemKind.Orchestrion or ItemKind.Dye => new() { Market = true },
         _ => new(),

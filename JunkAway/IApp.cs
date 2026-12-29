@@ -5,7 +5,7 @@ using JunkAway.Services;
 namespace JunkAway;
 
 /// <summary>Progress of the current run, or outcome of the last one.</summary>
-internal sealed record RunView(string Title, string Status, int Done, int Skipped, int Total, long Gil, bool Practice, bool IsRunning, bool IsError);
+internal sealed record RunView(string Title, string Status, int Done, int Skipped, int Total, long Gil, bool Practice, bool IsRunning, bool IsError, long Seals = 0);
 
 /// <summary>One sortable area: the bags, or a section of the armoury chest.</summary>
 internal sealed record OrganizeSection(string Name, int SlotCount, IReadOnlyList<PlacedItem> Items, Arrangement Arrangement)
@@ -64,6 +64,12 @@ internal interface IApp
 
     /// <summary>Adjusts everything the retainers already have for sale to the current market.</summary>
     void UpdatePrices();
+
+    /// <summary>Why duplicates cannot be stored at the moment, or null when they can.</summary>
+    string? WhyNotStore { get; }
+
+    /// <summary>Moves items onto the stacks that the open saddlebag or the retainers already have of them.</summary>
+    void StoreDuplicates();
 
     void StopRun();
 

@@ -17,6 +17,9 @@ public sealed class Plugin : IDalamudPlugin
         ($"{Command} sell", "Sell to the open vendor"),
         ($"{Command} list", "List on the market through the open retainer window"),
         ($"{Command} reprice", "Update the prices of what your retainers have for sale"),
+        ($"{Command} deliver", "Hand in gear for seals through the open expert delivery list"),
+        ($"{Command} desynth", "Desynthesize gear"),
+        ($"{Command} store", "Move duplicates to the open saddlebag or your retainers"),
         ($"{Command} organize", "Organize bags and armoury chest"),
         ($"{Command} stop", "Stop whatever is running"),
         ($"{Command} settings", "Open the settings"),
@@ -69,7 +72,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void Draw()
     {
-        this.app.IsWatched = this.main.IsOpen || Game.GameUi.IsOpen("Shop") || Game.GameUi.IsOpen("RetainerSellList") || Game.GameUi.IsOpen("RetainerList");
+        this.app.IsWatched = this.main.IsOpen || OverlayWindow.IsAnchorOpen;
         this.windows.Draw();
     }
 
@@ -95,6 +98,18 @@ public sealed class Plugin : IDalamudPlugin
                     Svc.Chat.PrintError(obstacle, "JunkAway");
                 else
                     this.app.UpdatePrices();
+                break;
+            case "deliver":
+                this.StartFromCommand(CleanupAction.Deliver);
+                break;
+            case "desynth":
+                this.StartFromCommand(CleanupAction.Desynth);
+                break;
+            case "store":
+                if (this.app.WhyNotStore is { } problem)
+                    Svc.Chat.PrintError(problem, "JunkAway");
+                else
+                    this.app.StoreDuplicates();
                 break;
             case "organize":
                 this.app.Organize(stowGear: false);
