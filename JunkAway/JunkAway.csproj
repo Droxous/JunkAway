@@ -7,9 +7,12 @@
     <Description>An all-in-one inventory cleaner and organizer.
 
 - Sells junk to vendors, lists valuables on the market board through your retainers, and discards true trash.
+- Trades spare gear for company seals or desynthesizes it.
 - Compares vendor value with live market prices for your home world.
 - Never touches gear set items, equipped gear, or anything you have locked, and warns about items you probably want to keep.
-- Organizes your bags and armoury chest by job, food, materia, materials and more.</Description>
+- Organizes your bags and armoury chest by job, food, materia, materials and more, and stores duplicates in your saddlebag or with your retainers.
+
+This version is new and has not been tested in the running game yet. It starts in practice mode, which only shows what it would do. Try each feature with something cheap first.</Description>
     <RepoUrl>https://github.com/Droxous/JunkAway</RepoUrl>
     <Tags>inventory;vendor;sell;market;retainer;discard;sort;organize;gearset</Tags>
     <CategoryTags>inventory;utility</CategoryTags>

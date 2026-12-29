@@ -55,10 +55,10 @@ Every item is checked again right before anything happens to it. A listing is on
 
 ## Installing
 
-**From a release** (once one has been published): open `/xlsettings`, go to *Experimental*, add this custom plugin repository, save, then install JunkAway from `/xlplugins`.
+**From the plugin installer:** JunkAway is part of the [Aethervault](https://github.com/Droxous/Aethervault). Open `/xlsettings`, go to *Experimental*, add this custom plugin repository, save, then install JunkAway from `/xlplugins`.
 
 ```
-https://github.com/Droxous/JunkAway/releases/latest/download/repo.json
+https://raw.githubusercontent.com/Droxous/Aethervault/main/repo.json
 ```
 
 **From a build:**
