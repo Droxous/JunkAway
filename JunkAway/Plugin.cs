@@ -1,0 +1,114 @@
+using Dalamud.Game.Command;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin;
+using JunkAway.Core;
+using JunkAway.UI;
+
+namespace JunkAway;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    private const string Command = "/junkaway";
+    private const string ShortCommand = "/ja";
+
+    internal static readonly (string Command, string Description)[] CommandHelp =
+    [
+        (Command, "Open or close JunkAway"),
+        ($"{Command} sell", "Sell to the open vendor"),
+        ($"{Command} list", "List on the market through the open retainer window"),
+        ($"{Command} organize", "Organize bags and armoury chest"),
+        ($"{Command} stop", "Stop whatever is running"),
+        ($"{Command} settings", "Open the settings"),
+    ];
+
+    private readonly WindowSystem windows = new("JunkAway");
+    private readonly App app;
+    private readonly ItemContextMenu contextMenu;
+    private readonly MainWindow main;
+
+    public Plugin(IDalamudPluginInterface pluginInterface)
+    {
+        pluginInterface.Create<Svc>();
+        this.app = new App();
+        this.contextMenu = new ItemContextMenu(this.app);
+        this.main = new MainWindow(this.app);
+        this.windows.AddWindow(this.main);
+        this.windows.AddWindow(new OverlayWindow(this.app, () => this.main.Open(Page.CleanUp)));
+
+        Svc.Commands.AddHandler(Command, new CommandInfo(this.OnCommand)
+        {
+            HelpMessage = "Open or close JunkAway.\n" + string.Join("\n", CommandHelp.Skip(1).Select(c => $"{c.Command} → {c.Description}")),
+        });
+
+        // The short form is a convenience only, another plugin may own it already.
+        if (!Svc.Commands.Commands.ContainsKey(ShortCommand))
+            Svc.Commands.AddHandler(ShortCommand, new CommandInfo(this.OnCommand) { HelpMessage = $"Short for {Command}." });
+        else
+            this.shortCommandTaken = true;
+
+        pluginInterface.UiBuilder.Draw += this.Draw;
+        pluginInterface.UiBuilder.OpenMainUi += this.OpenMain;
+        pluginInterface.UiBuilder.OpenConfigUi += this.OpenSettings;
+    }
+
+    private readonly bool shortCommandTaken;
+
+    public void Dispose()
+    {
+        Svc.PluginInterface.UiBuilder.Draw -= this.Draw;
+        Svc.PluginInterface.UiBuilder.OpenMainUi -= this.OpenMain;
+        Svc.PluginInterface.UiBuilder.OpenConfigUi -= this.OpenSettings;
+        Svc.Commands.RemoveHandler(Command);
+        if (!this.shortCommandTaken)
+            Svc.Commands.RemoveHandler(ShortCommand);
+        this.windows.RemoveAllWindows();
+        this.contextMenu.Dispose();
+        this.app.Dispose();
+    }
+
+    private void Draw()
+    {
+        this.app.IsWatched = this.main.IsOpen || Game.GameUi.IsOpen("Shop") || Game.GameUi.IsOpen("RetainerSellList") || Game.GameUi.IsOpen("RetainerList");
+        this.windows.Draw();
+    }
+
+    private void OpenMain() => this.main.Open(Page.CleanUp);
+
+    private void OpenSettings() => this.main.Open(Page.Settings);
+
+    private void OnCommand(string command, string arguments)
+    {
+        switch (arguments.Trim().ToLowerInvariant())
+        {
+            case "":
+                this.main.Toggle();
+                break;
+            case "sell":
+                this.StartFromCommand(CleanupAction.Vendor);
+                break;
+            case "list":
+                this.StartFromCommand(CleanupAction.Market);
+                break;
+            case "organize":
+                this.app.Organize(stowGear: false);
+                break;
+            case "stop":
+                this.app.StopRun();
+                break;
+            case "settings":
+                this.OpenSettings();
+                break;
+            default:
+                Svc.Chat.PrintError($"Unknown option. Try {string.Join(", ", CommandHelp.Select(c => c.Command))}", "JunkAway");
+                break;
+        }
+    }
+
+    private void StartFromCommand(CleanupAction action)
+    {
+        if (this.app.WhyNot(action) is { } obstacle)
+            Svc.Chat.PrintError(obstacle, "JunkAway");
+        else
+            this.app.Start(action);
+    }
+}

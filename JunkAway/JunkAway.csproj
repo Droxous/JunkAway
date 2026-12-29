@@ -1,0 +1,22 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>1.0.0.0</Version>
+    <Name>JunkAway</Name>
+    <Author>Droxous</Author>
+    <Punchline>Sell, list, toss and organize your inventory without losing anything you care about.</Punchline>
+    <Description>An all-in-one inventory cleaner and organizer.
+
+- Sells junk to vendors, lists valuables on the market board through your retainers, and discards true trash.
+- Compares vendor value with live market prices for your home world.
+- Never touches gear set items, equipped gear, or anything you have locked, and warns about items you probably want to keep.
+- Organizes your bags and armoury chest by job, food, materia, materials and more.</Description>
+    <RepoUrl>https://github.com/Droxous/JunkAway</RepoUrl>
+    <Tags>inventory;vendor;sell;market;retainer;discard;sort;organize;gearset</Tags>
+    <CategoryTags>inventory;utility</CategoryTags>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\JunkAway.Core\JunkAway.Core.csproj" />
+    <Content Include="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

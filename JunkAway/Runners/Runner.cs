@@ -1,0 +1,112 @@
+using JunkAway.Core;
+using JunkAway.Game;
+using JunkAway.Services;
+
+namespace JunkAway.Runners;
+
+/// <summary>Stops a run and tells the player why.</summary>
+internal sealed class RunAbortedException(string message) : Exception(message);
+
+/// <summary>
+/// A sequence of game actions spread over many frames. Steps yield the seconds to wait before they want to continue.
+/// </summary>
+internal abstract class Runner(IRunnerHost host, string title)
+{
+    private const float PollInterval = 0.05f;
+    private const int MaxFailuresInARow = 3;
+
+    private readonly Random random = new();
+    private int failuresInARow;
+
+    protected IRunnerHost Host { get; } = host;
+
+    public string Title { get; } = title;
+
+    public string Status { get; protected set; } = "Starting";
+
+    public int Total { get; protected set; }
+
+    public int Done { get; protected set; }
+
+    public int Skipped { get; protected set; }
+
+    /// <summary>Gil earned so far. For market listings this is the expected payout.</summary>
+    public long Gil { get; protected set; }
+
+    public abstract IEnumerable<float> Execute();
+
+    /// <summary>Puts the game back into a sensible state after a run ended early.</summary>
+    public virtual void CleanUp()
+    {
+    }
+
+    /// <summary>Fixed when the run starts, so that flipping the switch cannot turn a rehearsal into the real thing.</summary>
+    public bool Practice { get; } = host.Config.PracticeMode;
+
+    /// <summary>False for runs that work the same in practice mode, as they cannot lose anything.</summary>
+    public virtual bool HonorsPracticeMode => true;
+
+    protected float Pause
+    {
+        get
+        {
+            var delay = Math.Max(Configuration.MinimumActionDelay, this.Host.Config.ActionDelay);
+            return delay * (1f + (this.random.NextSingle() * 0.4f)) / 1000f;
+        }
+    }
+
+    /// <summary>Waits until the condition holds or time is up. Callers check the condition again afterwards.</summary>
+    protected static IEnumerable<float> WaitFor(Func<bool> condition, float timeout)
+    {
+        var end = DateTime.UtcNow.AddSeconds(timeout);
+        while (!condition() && DateTime.UtcNow < end)
+            yield return PollInterval;
+    }
+
+    protected void Succeed(ItemStack stack, CleanupAction action, int quantity, long gil)
+    {
+        this.failuresInARow = 0;
+        this.Done++;
+        this.Gil += gil;
+        this.Host.History.Add(new HistoryEntry(DateTime.Now, action, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, quantity, gil, this.Practice));
+    }
+
+    protected void Skip(ItemStack stack, string reason)
+    {
+        this.Skipped++;
+        Svc.Log.Information($"Skipped {stack.Def.Name}: {reason}");
+    }
+
+    /// <summary>Skips an item the game did not respond to, and gives up when that keeps happening.</summary>
+    protected void Fail(ItemStack stack, string reason)
+    {
+        this.Skip(stack, reason);
+        if (++this.failuresInARow >= MaxFailuresInARow)
+            throw new RunAbortedException($"Stopped after {MaxFailuresInARow} items in a row failed. Last problem: {reason}");
+    }
+
+    protected static bool SlotChanged(ItemStack stack)
+    {
+        var (itemId, quantity) = InventoryReader.Peek(stack.Container, stack.Slot);
+        return itemId != stack.Def.Id || quantity != stack.Quantity;
+    }
+}
+
+/// <summary>What runners need from the rest of the plugin.</summary>
+internal interface IRunnerHost
+{
+    Configuration Config { get; }
+
+    History History { get; }
+
+    /// <summary>
+    /// Reads the slot again and decides afresh. Returns null unless the same item is still there, the decision is unchanged,
+    /// and nothing protects it by now.
+    /// </summary>
+    Verdict? Revalidate(Verdict planned);
+
+    /// <summary>Applies the configured order to bags and armoury chest.</summary>
+    int ApplyOrder();
+
+    List<ItemStack> ReadInventory();
+}

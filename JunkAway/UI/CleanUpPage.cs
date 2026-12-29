@@ -1,0 +1,492 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using Dalamud.Interface.Utility.Raii;
+using JunkAway.Core;
+
+namespace JunkAway.UI;
+
+/// <summary>Every item with its verdict, and the buttons that act on them.</summary>
+internal sealed class CleanUpPage(IApp app, Widgets ui)
+{
+    private enum Filter
+    {
+        All,
+        Vendor,
+        Market,
+        Discard,
+        Protected,
+        Kept,
+    }
+
+    private enum Column
+    {
+        Item,
+        Verdict,
+        Vendor,
+        Market,
+    }
+
+    private readonly Dictionary<Filter, int> counts = [];
+    private Filter filter = Filter.All;
+    private string search = string.Empty;
+    private CleanupAction? confirming;
+
+    public void Draw()
+    {
+        this.DrawCards();
+        ImGui.Dummy(ui.S(0, 2));
+        if (app.Run is { } run)
+            this.DrawRun(run);
+        this.DrawToolbar();
+        this.DrawTable();
+        this.DrawConfirmation();
+    }
+
+    private static Filter FilterOf(Verdict verdict) => verdict.Action switch
+    {
+        CleanupAction.Vendor => Filter.Vendor,
+        CleanupAction.Market => Filter.Market,
+        CleanupAction.Discard => Filter.Discard,
+        _ => verdict.Protections.Count > 0 ? Filter.Protected : Filter.Kept,
+    };
+
+    private static Vector4 ColorOf(Verdict verdict) =>
+        verdict.Action == CleanupAction.Keep && verdict.Protections.Count > 0 ? Theme.Locked : Theme.ForAction(verdict.Action);
+
+    private static string LabelOf(Verdict verdict) => verdict.Action switch
+    {
+        CleanupAction.Vendor => "Vendor",
+        CleanupAction.Market => "Market",
+        CleanupAction.Discard => "Discard",
+        _ when verdict.Protections.Any(p => p.Kind == ProtectionKind.Locked) => "Locked",
+        _ when verdict.Protections.Count > 0 => "Protected",
+        _ => "Keep",
+    };
+
+    private void DrawCards()
+    {
+        var spacing = 12 * app.Scale;
+        var width = (ImGui.GetContentRegionAvail().X - (spacing * 2)) / 3;
+        this.DrawCard(CleanupAction.Vendor, FontAwesomeIcon.Store, "Sell to vendor", width);
+        ImGui.SameLine(0, spacing);
+        this.DrawCard(CleanupAction.Market, FontAwesomeIcon.BalanceScale, "List on market", width);
+        ImGui.SameLine(0, spacing);
+        this.DrawCard(CleanupAction.Discard, FontAwesomeIcon.TrashAlt, "Discard", width);
+    }
+
+    private void DrawCard(CleanupAction action, FontAwesomeIcon icon, string title, float width)
+    {
+        var color = Theme.ForAction(action);
+        var selected = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).ToList();
+        var count = action == CleanupAction.Market ? app.Listings.Count : selected.Count;
+        var value = action switch
+        {
+            CleanupAction.Market => app.Listings.Sum(l => PriceAdvisor.Net(l.UnitPrice, l.Quantity, app.Config.Cleanup.Market)),
+            _ => selected.Sum(v => v.Value),
+        };
+
+        using var id = ImRaii.PushId((int)action);
+        using var background = ImRaii.PushColor(ImGuiCol.ChildBg, Theme.Panel);
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(14, 12));
+        var height = (ImGui.GetTextLineHeightWithSpacing() * 3.3f) + ImGui.GetFrameHeight() + (22 * app.Scale);
+        using var card = ImRaii.Child("card", new Vector2(width, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar);
+        if (!card)
+            return;
+
+        ui.Icon(icon, color);
+        ImGui.SameLine();
+        Widgets.Text(title, Theme.Muted);
+
+        ImGui.SetWindowFontScale(1.45f);
+        Widgets.Text(action == CleanupAction.Discard ? $"{count} {(count == 1 ? "item" : "items")}" : Widgets.Gil(value), count > 0 ? Theme.Text : Theme.Faint);
+        ImGui.SetWindowFontScale(1f);
+
+        var obstacle = app.WhyNot(action);
+        Widgets.Text(
+            count == 0 ? "Nothing to do" : obstacle ?? action switch
+            {
+                _ when app.Config.PracticeMode => "Practice run, nothing is touched",
+                CleanupAction.Market => "After tax, if everything sells",
+                CleanupAction.Discard => "Cannot be undone",
+                _ => "Ready",
+            },
+            Theme.Faint);
+
+        var label = action switch
+        {
+            CleanupAction.Vendor => $"Sell {count} {(count == 1 ? "stack" : "stacks")}",
+            CleanupAction.Market => $"Create {count} {(count == 1 ? "listing" : "listings")}",
+            _ => $"Discard {count}",
+        };
+        ImGui.SetCursorPosY(height - ImGui.GetFrameHeight() - (12 * app.Scale));
+        if (ui.Button("start", FontAwesomeIcon.Play, label, color, count > 0 && obstacle is null, ImGui.GetContentRegionAvail().X, filled: count > 0 && obstacle is null))
+        {
+            // Practice is harmless, and discarding is the one thing that always deserves a second look.
+            if (!app.Config.PracticeMode && (app.Config.ConfirmRuns || action == CleanupAction.Discard))
+                this.confirming = action;
+            else
+                app.Start(action);
+        }
+    }
+
+    private void DrawRun(RunView run)
+    {
+        var color = run.IsError ? Theme.Discard : run.IsRunning ? Theme.Accent : Theme.Market;
+        using var background = ImRaii.PushColor(ImGuiCol.ChildBg, Theme.Panel);
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(14, 10));
+        var height = ImGui.GetFrameHeight() + (32 * app.Scale);
+        using (var banner = ImRaii.Child("run", new Vector2(0, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar))
+        {
+            if (banner)
+            {
+                ImGui.AlignTextToFramePadding();
+                Widgets.Text(run.Practice ? $"{run.Title} (practice)" : run.Title, color);
+                ImGui.SameLine();
+                var summary = $"{run.Done} of {run.Total}";
+                if (run.Skipped > 0)
+                    summary += $", {run.Skipped} skipped";
+                if (run.Gil > 0)
+                    summary += $", {Widgets.Gil(run.Gil)}";
+                Widgets.Text(summary, Theme.Text);
+                ImGui.SameLine();
+                Widgets.Text(run.IsRunning || run.IsError ? run.Status : "Finished", Theme.Muted);
+
+                var buttonLabel = run.IsRunning ? "Stop" : "Dismiss";
+                var buttonWidth = 100 * app.Scale;
+                ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
+                if (ui.Button("stop", run.IsRunning ? FontAwesomeIcon.Stop : FontAwesomeIcon.Check, buttonLabel, run.IsRunning ? Theme.Discard : null, width: buttonWidth))
+                {
+                    if (run.IsRunning)
+                        app.StopRun();
+                    else
+                        app.DismissRun();
+                }
+
+                ui.ProgressBar(run.Total == 0 ? 1 : (run.Done + run.Skipped) / (float)run.Total, color, 4);
+            }
+        }
+    }
+
+    private void DrawToolbar()
+    {
+        this.counts.Clear();
+        foreach (var verdict in app.Verdicts)
+        {
+            var key = FilterOf(verdict);
+            this.counts[key] = this.counts.GetValueOrDefault(key) + 1;
+        }
+
+        ImGui.SetNextItemWidth(190 * app.Scale);
+        ImGui.InputTextWithHint("##search", "Search items", ref this.search, 64);
+        ImGui.SameLine(0, 12 * app.Scale);
+
+        using var spacing = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ui.S(4, 8));
+        (Filter Filter, Vector4 Color)[] chips =
+        [
+            (Filter.All, Theme.Accent), (Filter.Vendor, Theme.Vendor), (Filter.Market, Theme.Market),
+            (Filter.Discard, Theme.Discard), (Filter.Protected, Theme.Locked), (Filter.Kept, Theme.Keep),
+        ];
+        foreach (var (option, color) in chips)
+        {
+            if (ui.Chip(option.ToString(), option == Filter.All ? app.Verdicts.Count : this.counts.GetValueOrDefault(option), this.filter == option, color))
+                this.filter = option;
+            ImGui.SameLine();
+        }
+
+        ImGui.NewLine();
+    }
+
+    private void DrawTable()
+    {
+        var rows = app.Verdicts
+            .Where(v => this.filter == Filter.All || FilterOf(v) == this.filter)
+            .Where(v => this.search.Length == 0 || v.Stack.Def.Name.Contains(this.search, StringComparison.CurrentCultureIgnoreCase))
+            .ToList();
+        if (rows.Count == 0)
+        {
+            ui.Empty(FontAwesomeIcon.BoxOpen, "Nothing here", this.search.Length > 0 ? "No item matches your search." : "No item falls into this group.");
+            return;
+        }
+
+        const ImGuiTableFlags flags = ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.Sortable | ImGuiTableFlags.PadOuterX;
+        using var table = ImRaii.Table("items", 6, flags, ImGui.GetContentRegionAvail());
+        if (!table)
+            return;
+
+        const ImGuiTableColumnFlags fixedWidth = ImGuiTableColumnFlags.WidthFixed;
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("", fixedWidth | ImGuiTableColumnFlags.NoSort, 24 * app.Scale, uint.MaxValue);
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 1.15f, (uint)Column.Item);
+        ImGui.TableSetupColumn("What happens", ImGuiTableColumnFlags.WidthStretch | ImGuiTableColumnFlags.DefaultSort, 1.35f, (uint)Column.Verdict);
+        ImGui.TableSetupColumn("Vendor", fixedWidth | ImGuiTableColumnFlags.PreferSortDescending, 74 * app.Scale, (uint)Column.Vendor);
+        ImGui.TableSetupColumn("Market", fixedWidth | ImGuiTableColumnFlags.PreferSortDescending, 74 * app.Scale, (uint)Column.Market);
+        ImGui.TableSetupColumn("", fixedWidth | ImGuiTableColumnFlags.NoSort, 66 * app.Scale, uint.MaxValue);
+        ImGui.TableHeadersRow();
+        Sort(rows);
+
+        // Rows have a fixed height, so only the visible ones need to be drawn.
+        var rowHeight = 40 * app.Scale;
+        var clipper = ImGui.ImGuiListClipper();
+        clipper.Begin(rows.Count, rowHeight + (ImGui.GetStyle().CellPadding.Y * 2));
+        while (clipper.Step())
+        {
+            for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                this.DrawRow(rows[i], rowHeight);
+        }
+
+        clipper.End();
+        clipper.Destroy();
+    }
+
+    private static void Sort(List<Verdict> rows)
+    {
+        var specs = ImGui.TableGetSortSpecs();
+        var column = specs.SpecsCount > 0 ? (Column)specs.Specs.ColumnUserID : Column.Verdict;
+        var descending = specs.SpecsCount > 0 && specs.Specs.SortDirection == ImGuiSortDirection.Descending;
+
+        var sorted = column switch
+        {
+            Column.Item => rows.OrderBy(v => v.Stack.Def.Name, StringComparer.CurrentCulture),
+            Column.Vendor => rows.OrderBy(v => v.VendorTotal),
+            Column.Market => rows.OrderBy(v => v.MarketTotal ?? -1),
+            _ => rows.OrderBy(v => (int)FilterOf(v)).ThenByDescending(v => v.Value),
+        };
+        var result = sorted.ThenBy(v => v.Stack.Def.Name, StringComparer.CurrentCulture).ThenBy(v => v.Stack.Container).ThenBy(v => v.Stack.Slot).ToList();
+        if (descending)
+            result.Reverse();
+        rows.Clear();
+        rows.AddRange(result);
+    }
+
+    private void DrawRow(Verdict verdict, float height)
+    {
+        var stack = verdict.Stack;
+        using var id = ImRaii.PushId($"{stack.Container}/{stack.Slot}");
+        ImGui.TableNextRow(ImGuiTableRowFlags.None, height);
+
+        var twoLines = ImGui.GetTextLineHeight() * 2;
+        var spacing = ImGui.GetStyle().ItemSpacing;
+        using var tight = ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, new Vector2(spacing.X, 0));
+
+        void CenterVertically(float contentHeight) => ImGui.SetCursorPosY(ImGui.GetCursorPosY() + Math.Max(0, (height - contentHeight) / 2));
+
+        ImGui.TableNextColumn();
+        if (verdict.Action != CleanupAction.Keep)
+        {
+            using var small = ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(3, 3));
+            CenterVertically(ImGui.GetFrameHeight());
+            var selected = app.IsSelected(verdict);
+            if (ImGui.Checkbox("##selected", ref selected))
+                app.SetSelected(verdict, selected);
+            ui.Tooltip("Untick to leave this stack out of the next run");
+        }
+
+        ImGui.TableNextColumn();
+        var iconSize = 34 * app.Scale;
+        CenterVertically(iconSize);
+        ui.ItemIcon(stack, iconSize);
+        var hovered = ImGui.IsItemHovered();
+        ImGui.SameLine(0, 10 * app.Scale);
+        using (ImRaii.Group())
+        {
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + ((iconSize - twoLines) / 2));
+            ui.ItemName(stack.Def, stack.IsHq, stack.Quantity);
+            Widgets.Text(stack.Def.IsGear ? $"Item level {stack.Def.ItemLevel}, {stack.Def.UiCategoryName}" : stack.Def.UiCategoryName, Theme.Faint);
+        }
+
+        hovered |= ImGui.IsItemHovered();
+
+        ImGui.TableNextColumn();
+        var pillHeight = ImGui.GetTextLineHeight() + (4 * app.Scale);
+        CenterVertically(pillHeight + ImGui.GetTextLineHeight() + (2 * app.Scale));
+        ui.Pill(LabelOf(verdict), ColorOf(verdict));
+        hovered |= ImGui.IsItemHovered();
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (2 * app.Scale));
+        Widgets.Text(verdict.Reason, Theme.Muted);
+        hovered |= ImGui.IsItemHovered();
+
+        ImGui.TableNextColumn();
+        CenterVertically(ImGui.GetTextLineHeight());
+        this.DrawAmount(verdict.VendorTotal, verdict.Action == CleanupAction.Vendor ? Theme.Vendor : Theme.Muted);
+        ImGui.TableNextColumn();
+        CenterVertically(ImGui.GetTextLineHeight());
+        this.DrawAmount(verdict.MarketTotal ?? 0, verdict.Action == CleanupAction.Market ? Theme.Market : Theme.Muted);
+
+        ImGui.TableNextColumn();
+        CenterVertically(ImGui.GetFrameHeight());
+        this.DrawRowActions(verdict);
+
+        if (hovered)
+            this.DrawDetails(verdict);
+    }
+
+    private void DrawAmount(long amount, Vector4 color)
+    {
+        var text = amount > 0 ? Widgets.ShortGil(amount) : "-";
+        var offset = ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(text).X;
+        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, offset));
+        Widgets.Text(text, amount > 0 ? color : Theme.Faint);
+    }
+
+    private void DrawRowActions(Verdict verdict)
+    {
+        var def = verdict.Stack.Def;
+        var hq = verdict.Stack.IsHq;
+        var locked = verdict.Rule?.Action == RuleAction.Lock;
+        if (ui.IconButton(
+                "lock",
+                locked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
+                locked ? "Unlock" : "Lock, so it is never sold, listed or discarded",
+                locked ? Theme.Locked : null))
+            app.SetRule(def.Id, hq, locked ? null : RuleAction.Lock);
+
+        ImGui.SameLine(0, 0);
+        if (ui.IconButton("more", FontAwesomeIcon.EllipsisV, "Always do something specific with this item", verdict.Rule is { Action: not RuleAction.Lock } ? Theme.Accent : null))
+            ImGui.OpenPopup("rule");
+
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(8, 8)).Push(ImGuiStyleVar.ItemSpacing, ui.S(8, 6));
+        using var popup = ImRaii.Popup("rule");
+        if (popup)
+            RuleMenu.Draw(verdict.Rule?.Action, action => app.SetRule(def.Id, hq, action));
+    }
+
+    private void DrawDetails(Verdict verdict)
+    {
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(12, 10)).Push(ImGuiStyleVar.ItemSpacing, ui.S(8, 4));
+        using var tooltip = ImRaii.Tooltip();
+        var stack = verdict.Stack;
+        ui.ItemName(stack.Def, stack.IsHq, stack.Quantity);
+        Widgets.Text(verdict.Reason, ColorOf(verdict));
+
+        foreach (var protection in verdict.Protections.Where(p => p.Text != verdict.Reason))
+            Widgets.Text(protection.Text, Theme.Locked);
+        foreach (var tip in verdict.Tips)
+            Widgets.Text(tip, Theme.Accent);
+
+        ImGui.Separator();
+        void Line(string label, string value)
+        {
+            Widgets.Text(label, Theme.Muted);
+            ImGui.SameLine(170 * app.Scale);
+            ImGui.Text(value);
+        }
+
+        Line("Vendor pays", stack.CanSellToVendor ? $"{Widgets.Gil(stack.VendorUnitPrice)} each" : "not interested");
+        if (!stack.Def.Marketable)
+        {
+            Line("Market", "cannot be listed");
+            return;
+        }
+
+        if (verdict.Quote is not { } quote)
+        {
+            Line("Market", "not checked yet");
+            return;
+        }
+
+        var quality = quote.For(stack.IsHq);
+        Line($"Lowest on {app.WorldName}", quality.MinListing is { } low ? Widgets.Gil((long)low) : "nobody is selling");
+        Line("Average sale", quality.AverageSale is { } average ? Widgets.Gil((long)average) : "no recent sales");
+        Line("Sold per day", $"{quality.DailySales:0.#}");
+        if (quality.DataCenterMinListing is { } elsewhere)
+            Line("Lowest in data center", Widgets.Gil((long)elsewhere));
+        if (verdict.Price is { } price)
+            Line("Suggested price", $"{Widgets.Gil(price.UnitPrice)} ({price.Basis})");
+        if (quote.UploadedAt is { } uploaded)
+            Line("Prices from", Age(DateTimeOffset.UtcNow - uploaded));
+    }
+
+    private static string Age(TimeSpan age) => age switch
+    {
+        { TotalMinutes: < 2 } => "just now",
+        { TotalHours: < 1 } => $"{(int)age.TotalMinutes} minutes ago",
+        { TotalHours: < 48 } => $"{(int)age.TotalHours} hours ago",
+        _ => $"{(int)age.TotalDays} days ago",
+    };
+
+    private void DrawConfirmation()
+    {
+        const string title = "Are you sure?";
+        if (this.confirming is not { } action)
+            return;
+
+        if (!ImGui.IsPopupOpen(title))
+            ImGui.OpenPopup(title);
+
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(18, 16));
+        ImGui.SetNextWindowPos(ImGui.GetWindowPos() + (ImGui.GetWindowSize() / 2), ImGuiCond.Appearing, new Vector2(0.5f, 0.5f));
+        using var popup = ImRaii.PopupModal(title, ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoTitleBar);
+        if (!popup)
+            return;
+
+        var items = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).OrderByDescending(v => v.Value).ToList();
+        ui.Heading(action switch
+        {
+            CleanupAction.Vendor => $"Sell {items.Count} stacks to a vendor?",
+            CleanupAction.Market => $"Create {app.Listings.Count} market listings?",
+            _ => $"Discard {items.Count} stacks for good?",
+        });
+        Widgets.Text(
+            action switch
+            {
+                CleanupAction.Vendor => "You can buy back the last ten sales until you leave the vendor.",
+                CleanupAction.Market => "Please do not use the retainer windows until it is done.",
+                _ => "Discarded items cannot be recovered.",
+            },
+            action == CleanupAction.Discard ? Theme.Discard : Theme.Muted);
+
+        var rowHeight = ImGui.GetTextLineHeightWithSpacing();
+        using (var list = ImRaii.Child("list", new Vector2(420 * app.Scale, rowHeight * Math.Min(items.Count, 10))))
+        {
+            if (list)
+            {
+                foreach (var verdict in items)
+                {
+                    ui.ItemName(verdict.Stack.Def, verdict.Stack.IsHq, verdict.Stack.Quantity);
+                    if (verdict.Value <= 0)
+                        continue;
+                    var text = Widgets.ShortGil(verdict.Value);
+                    ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.CalcTextSize(text).X);
+                    Widgets.Text(text, Theme.Muted);
+                }
+            }
+        }
+
+        var width = 200 * app.Scale;
+        if (ui.Button("confirm", FontAwesomeIcon.Check, action == CleanupAction.Discard ? "Discard them" : "Go ahead", Theme.ForAction(action), width: width, filled: true))
+        {
+            app.Start(action);
+            this.confirming = null;
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (ui.Button("cancel", FontAwesomeIcon.Times, "Cancel", Theme.Muted, width: width))
+        {
+            this.confirming = null;
+            ImGui.CloseCurrentPopup();
+        }
+    }
+}
+
+internal static class RuleMenu
+{
+    public static string Label(RuleAction? action) => action switch
+    {
+        RuleAction.Lock => "Locked",
+        RuleAction.Vendor => "Always sell to vendor",
+        RuleAction.Market => "Always list on market",
+        RuleAction.Discard => "Always discard",
+        _ => "Decide automatically",
+    };
+
+    public static void Draw(RuleAction? current, Action<RuleAction?> set)
+    {
+        foreach (var option in new RuleAction?[] { null, RuleAction.Lock, RuleAction.Vendor, RuleAction.Market, RuleAction.Discard })
+        {
+            if (ImGui.Selectable(Label(option), option == current))
+                set(option);
+        }
+    }
+}

@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}/.dalamud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Dalamud
+        run: |
+          curl -sSfL -o dalamud.zip https://goatcorp.github.io/dalamud-distrib/latest.zip
+          unzip -q dalamud.zip -d "$DALAMUD_HOME"
+
+      - run: dotnet build -c Release
+      - run: dotnet test JunkAway.Core.Tests -c Release --no-build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JunkAway
+          path: JunkAway/bin/Release/JunkAway/latest.zip
+
+      # Tags such as v1.0.0 become a release, together with the list that Dalamud needs to offer it as a custom repository.
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY"
+          jq --arg zip "$base/releases/latest/download/latest.zip" \
+             --arg icon "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/JunkAway/images/icon.png" \
+             --argjson updated "$(date +%s)" \
+             '[. + {DownloadLinkInstall: $zip, DownloadLinkUpdate: $zip, DownloadLinkTesting: $zip, IconUrl: $icon, LastUpdate: $updated}]' \
+             JunkAway/bin/Release/JunkAway/JunkAway.json > repo.json
+          gh release create "$GITHUB_REF_NAME" JunkAway/bin/Release/JunkAway/latest.zip repo.json --generate-notes
