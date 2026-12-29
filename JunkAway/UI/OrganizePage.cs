@@ -55,6 +55,11 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
         if (ui.Button("undo", FontAwesomeIcon.Undo, "Undo", enabled: app.CanUndoOrganize))
             app.UndoOrganize();
         ui.Tooltip("Restores the order from before the last time you organized. Combined stacks and stowed gear stay where they are.");
+        ImGui.SameLine();
+        if (ui.Button("store", FontAwesomeIcon.BoxOpen, "Store duplicates", enabled: app.WhyNotStore is null))
+            app.StoreDuplicates();
+        ui.Tooltip("Moves items from your bags onto the stacks that your saddlebag or retainers already have of them. Locked items, pages to leave alone and whatever is about to be sold stay."
+            + (app.WhyNotStore is { } obstacle ? $"\n\n{obstacle}" : string.Empty));
         ImGui.SameLine(0, 16 * app.Scale);
         ImGui.AlignTextToFramePadding();
         Widgets.Text(

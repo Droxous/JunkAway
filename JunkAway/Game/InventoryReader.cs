@@ -44,11 +44,13 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
         }
     }
 
-    public List<ItemStack> ReadAll(bool includeArmoury)
+    public List<ItemStack> ReadAll(bool includeArmoury) => this.Read(includeArmoury ? [.. Bags, .. Armoury] : Bags);
+
+    public List<ItemStack> Read(IEnumerable<InventoryType> containers)
     {
         this.RefreshGearsets();
         var stacks = new List<ItemStack>();
-        foreach (var type in includeArmoury ? [.. Bags, .. Armoury] : Bags)
+        foreach (var type in containers)
         {
             var size = SizeOf(type);
             for (var slot = 0; slot < size; slot++)
@@ -80,6 +82,30 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
         var item = InventoryManager.Instance()->GetInventorySlot((InventoryType)container, slot);
         return item == null ? (0, 0) : (item->ItemId, item->Quantity);
     }
+
+    /// <summary>Units of an item in bags and armoury chest, whatever their quality.</summary>
+    public static int CountOf(uint itemId)
+    {
+        var count = 0;
+        foreach (var type in Bags.Concat(Armoury))
+        {
+            for (var slot = 0; slot < SizeOf(type); slot++)
+            {
+                var (id, quantity) = Peek((uint)type, slot);
+                if (id == itemId)
+                    count += quantity;
+            }
+        }
+
+        return count;
+    }
+
+    public static List<(uint Container, int Slot)> FreeBagSlots() => FreeSlots(Bags);
+
+    public static List<(uint Container, int Slot)> FreeSlots(IEnumerable<InventoryType> containers) => containers
+        .SelectMany(type => Enumerable.Range(0, SizeOf(type)).Select(slot => ((uint)type, slot)))
+        .Where(s => Peek(s.Item1, s.slot).ItemId == 0)
+        .ToList();
 
     public static BagArea AreaOf(InventoryType type) => type switch
     {

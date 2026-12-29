@@ -14,7 +14,8 @@ using JunkAway.Core;
 using JunkAway.Game;
 using JunkAway.Runners;
 using JunkAway.Services;
-using Lumina.Excel.Sheets;
+using GrandCompany = JunkAway.Game.GrandCompany;
+using Item = Lumina.Excel.Sheets.Item;
 
 namespace JunkAway;
 
@@ -46,12 +47,18 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private string? vendorObstacle;
     private string? marketObstacle;
     private string? discardObstacle;
+    private string? deliverObstacle;
+    private string? desynthObstacle;
+    private string? storeObstacle;
 
     public App()
     {
         this.Config = Svc.PluginInterface.GetPluginConfig() as Configuration ?? new Configuration();
         if (this.Config.Organize.Groups.Count == 0)
             this.Config.Organize.Groups = OrganizeSettings.DefaultGroups();
+
+        if (this.Config.Upgrade())
+            Svc.PluginInterface.SavePluginConfig(this.Config);
 
         this.reader = new InventoryReader(this.catalog, this.Config);
         this.history = new History(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "history.json"));
@@ -145,6 +152,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         {
             CleanupAction.Vendor => this.vendorObstacle,
             CleanupAction.Market => this.marketObstacle,
+            CleanupAction.Deliver => this.deliverObstacle,
+            CleanupAction.Desynth => this.desynthObstacle,
             _ => this.discardObstacle,
         };
     }
@@ -163,6 +172,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             CleanupAction.Vendor => new VendorRunner(this, targets),
             CleanupAction.Market => new MarketRunner(this, this.Listings),
             CleanupAction.Discard => new DiscardRunner(this, targets),
+            CleanupAction.Deliver => new DeliveryRunner(this, targets),
+            CleanupAction.Desynth => new DesynthRunner(this, targets),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         });
     }
@@ -173,6 +184,14 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         if (this.IsReady && this.WhyNotUpdatePrices is null)
             this.StartRun(new RepriceRunner(this));
+    }
+
+    public string? WhyNotStore => this.runner is not null ? "Another run is in progress" : this.storeObstacle;
+
+    public void StoreDuplicates()
+    {
+        if (this.IsReady && this.WhyNotStore is null)
+            this.StartRun(new StorageRunner(this, this.Config.StoreStartsNewStacks));
     }
 
     public void StopRun() => this.EndRun("Stopped by you", isError: false);
@@ -227,7 +246,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public IDisposable PushIconFont() => ImRaii.PushFont(UiBuilder.IconFont);
 
-    public Verdict? Revalidate(Verdict planned)
+    public Verdict? Revalidate(Verdict planned, int quantity)
     {
         var fresh = this.reader.ReadSlot(planned.Stack.Container, planned.Stack.Slot);
         if (fresh is null || !planned.Stack.IsSameAs(fresh))
@@ -241,8 +260,36 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         if (planned.Action != CleanupAction.Market && fresh.Quantity != planned.Stack.Quantity)
             return null;
 
+        var keep = this.Config.Cleanup.Rules.AmountToKeep(fresh.Def.Id);
+        if (keep > 0 && InventoryReader.CountOf(fresh.Def.Id) - quantity < keep)
+            return null;
+
         var verdict = this.Evaluate(fresh, this.CreateContext());
         return verdict.Action == planned.Action ? verdict : null;
+    }
+
+    public bool AllCopiesHave(uint itemId, CleanupAction action)
+    {
+        var context = this.CreateContext();
+        var copies = this.reader.ReadAll(includeArmoury: true).Where(s => s.Def.Id == itemId).ToList();
+
+        // Which quality stays matters to someone who wants to keep some.
+        if (this.Config.Cleanup.Rules.AmountToKeep(itemId) > 0 && copies.Select(s => s.IsHq).Distinct().Count() > 1)
+            return false;
+        return copies.All(s =>
+            (s.Area == BagArea.Inventory || this.Config.Cleanup.IncludeArmoury)
+            && !this.deselected.Contains(KeyOf(s))
+            && this.Evaluate(s, context).Action == action);
+    }
+
+    public List<ItemStack> ReadBags() => this.reader.ReadAll(includeArmoury: false);
+
+    public List<ItemStack> ReadContainers(IEnumerable<InventoryType> containers) => this.reader.Read(containers);
+
+    public List<ItemStack> ReadStorableItems()
+    {
+        var context = this.CreateContext();
+        return this.ReadMovableItems().Where(s => this.Evaluate(s, context).Action == CleanupAction.Keep).ToList();
     }
 
     public List<ItemStack> ReadMovableItems()
@@ -335,7 +382,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         return new OrganizeSection(SectionName(type), order.Length, items, arrangement);
     }
 
-    private AdvisorContext CreateContext() => new(this.reader.Gearsets, this.Jobs, DateTimeOffset.UtcNow);
+    private AdvisorContext CreateContext() => new(this.reader.Gearsets, this.Jobs, DateTimeOffset.UtcNow)
+    {
+        CanDeliver = GrandCompany.CanDeliver,
+        DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
+    };
 
     private Verdict Evaluate(ItemStack stack, AdvisorContext context) =>
         Advisor.Evaluate(stack, this.market.Get(stack.Def.Id), this.Config.Cleanup, context);
@@ -356,10 +407,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         var stacks = this.reader.ReadAll(includeArmoury: true);
         var context = this.CreateContext();
-        this.Verdicts = stacks
+        var verdicts = stacks
             .Where(s => s.Area == BagArea.Inventory || this.Config.Cleanup.IncludeArmoury)
             .Select(s => this.Evaluate(s, context))
             .ToList();
+        this.Verdicts = Advisor.Reserve(verdicts, this.Config.Cleanup.Rules);
         this.deselected.IntersectWith(stacks.Select(KeyOf));
         this.PlanListings();
         this.RequestPrices(force: false);
@@ -409,6 +461,13 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.vendorObstacle = busy ?? (GameActions.VendorSource == VendorSource.None ? "Open a vendor or your retainer first" : null);
         this.marketObstacle = busy ?? (GameUi.IsOpen("RetainerSellList") || GameUi.IsOpen("RetainerList") ? null : "Open a summoning bell first");
         this.discardObstacle = busy;
+        this.deliverObstacle = !GrandCompany.CanDeliver
+            ? "Needs the rank of Sergeant Second Class in a Grand Company"
+            : busy ?? (GrandCompany.IsExpertDeliveryOpen ? null : "Open the expert delivery list at your Grand Company first");
+        this.desynthObstacle = busy ?? (Desynthesis.IsBlocked ? "Not possible while your character is busy or mounted" : null);
+        this.storeObstacle = busy ?? (StorageAccess.IsRetainerOpen || StorageAccess.IsSaddlebagOpen || GameUi.IsOpen("RetainerList")
+            ? null
+            : "Open your saddlebag, a retainer's inventory or a summoning bell first");
     }
 
     private void UpdateAutomation()
@@ -444,7 +503,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     private void StartRun(Runner newRunner)
     {
-        if (newRunner.UsesRetainers && !(newRunner.Practice && !newRunner.ActsInPractice))
+        if (newRunner.UsesRetainers && newRunner is not { HonorsPracticeMode: true, Practice: true, ActsInPractice: false })
             this.autoRetainer.Pause();
         this.runner = newRunner;
         this.steps = newRunner.Execute().GetEnumerator();
@@ -489,7 +548,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private void ShowRun(string status, bool isRunning, bool isError)
     {
         if (this.runner is { } r)
-            this.Run = new RunView(r.Title, status, r.Done, r.Skipped, r.Total, r.Gil, r is { Practice: true, HonorsPracticeMode: true }, isRunning, isError);
+            this.Run = new RunView(r.Title, status, r.Done, r.Skipped, r.Total, r.Gil, r is { Practice: true, HonorsPracticeMode: true }, isRunning, isError, r.Seals);
     }
 
     /// <param name="message">Why the run ended, or null when it simply finished.</param>
@@ -521,7 +580,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         if (announce && ended is not TidyRunner)
             Announce(this.Run!, message);
-        if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner))
+        if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner or DeliveryRunner or DesynthRunner))
             this.Organize(stowGear: false);
     }
 
@@ -532,6 +591,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             summary += $", {run.Skipped} skipped";
         if (run.Gil > 0)
             summary += $", {run.Gil:N0} gil";
+        if (run.Seals > 0)
+            summary += $", {run.Seals:N0} seals";
         if (run.Practice)
             summary += " (practice, nothing was touched)";
         if (message is not null)

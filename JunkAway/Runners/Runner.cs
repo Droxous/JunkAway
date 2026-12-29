@@ -1,3 +1,4 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
 using JunkAway.Core;
 using JunkAway.Game;
 using JunkAway.Services;
@@ -32,6 +33,9 @@ internal abstract class Runner(IRunnerHost host, string title)
 
     /// <summary>Gil earned so far. For market listings this is the expected payout.</summary>
     public long Gil { get; protected set; }
+
+    /// <summary>Company seals earned so far.</summary>
+    public long Seals { get; protected set; }
 
     /// <summary>True for runs that open game windows even in practice mode, without confirming anything.</summary>
     public virtual bool ActsInPractice => false;
@@ -69,12 +73,16 @@ internal abstract class Runner(IRunnerHost host, string title)
             yield return PollInterval;
     }
 
-    protected void Succeed(ItemStack stack, CleanupAction action, int quantity, long gil)
+    /// <param name="earned">Gil or, for deliveries, company seals.</param>
+    protected void Succeed(ItemStack stack, CleanupAction action, int quantity, long earned)
     {
         this.failuresInARow = 0;
         this.Done++;
-        this.Gil += gil;
-        this.Host.History.Add(new HistoryEntry(DateTime.Now, action, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, quantity, gil, this.Practice));
+        if (action == CleanupAction.Deliver)
+            this.Seals += earned;
+        else
+            this.Gil += earned;
+        this.Host.History.Add(new HistoryEntry(DateTime.Now, action, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, quantity, earned, this.Practice));
     }
 
     protected void RecordPriceChange(ItemStack stack, int oldPrice, int newPrice)
@@ -99,6 +107,29 @@ internal abstract class Runner(IRunnerHost host, string title)
             throw new RunAbortedException($"Stopped after {MaxFailuresInARow} items in a row failed. Last problem: {reason}");
     }
 
+    /// <summary>Turns part of a stack into one of its own, so that the rest can stay. Hands over null when that did not work.</summary>
+    protected IEnumerable<float> SplitOff(ItemStack stack, int quantity, Action<ItemStack?> done)
+    {
+        var free = InventoryReader.FreeBagSlots();
+        if (free.Count == 0)
+        {
+            done(null);
+            yield break;
+        }
+
+        // Nullable, as the very first bag slot equals the default value.
+        (uint Container, int Slot)? Find() => free.Cast<(uint Container, int Slot)?>()
+            .FirstOrDefault(s => InventoryReader.Peek(s!.Value.Container, s.Value.Slot) == (stack.Def.Id, quantity));
+
+        GameActions.Split(stack.Container, stack.Slot, quantity);
+        foreach (var wait in WaitFor(() => Find() is not null, 4))
+            yield return wait;
+        yield return this.Pause;
+
+        var part = Find() is { } found ? this.Host.ReadSlot(found.Container, found.Slot) : null;
+        done(part is not null && part.IsHq == stack.IsHq ? part : null);
+    }
+
     protected static bool SlotChanged(ItemStack stack)
     {
         var (itemId, quantity) = InventoryReader.Peek(stack.Container, stack.Slot);
@@ -115,9 +146,21 @@ internal interface IRunnerHost
 
     /// <summary>
     /// Reads the slot again and decides afresh. Returns null unless the same item is still there, the decision is unchanged,
-    /// and nothing protects it by now.
+    /// nothing protects it by now, and enough remains if the given quantity leaves.
     /// </summary>
-    Verdict? Revalidate(Verdict planned);
+    Verdict? Revalidate(Verdict planned, int quantity);
+
+    /// <summary>True when every copy of an item in bags and armoury chest is ticked and has the same verdict.</summary>
+    bool AllCopiesHave(uint itemId, CleanupAction action);
+
+    ItemDef? FindItem(uint itemId);
+
+    List<ItemStack> ReadBags();
+
+    List<ItemStack> ReadContainers(IEnumerable<InventoryType> containers);
+
+    /// <summary>Items in the bags that may go into storage: not on ignored pages, and not about to be sold.</summary>
+    List<ItemStack> ReadStorableItems();
 
     /// <summary>Applies the configured order to bags and armoury chest.</summary>
     int ApplyOrder();

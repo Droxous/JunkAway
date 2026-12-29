@@ -53,13 +53,20 @@ public sealed record Verdict
     /// <summary>Estimated payout after tax for the whole stack.</summary>
     public long? MarketTotal { get; init; }
 
+    /// <summary>Units of the stack that stay behind, because the player always wants to have some.</summary>
+    public int Reserved { get; init; }
+
+    /// <summary>Units that the action applies to.</summary>
+    public int Quantity => this.Stack.Quantity - this.Reserved;
+
     public bool IsHardProtected => this.Protections.Any(p => p.IsHard);
 
-    /// <summary>Estimated earnings of the chosen action.</summary>
+    /// <summary>Estimated earnings of the chosen action, in gil or, for deliveries, in company seals.</summary>
     public long Value => this.Action switch
     {
-        CleanupAction.Vendor => this.VendorTotal,
-        CleanupAction.Market => this.MarketTotal ?? 0,
+        CleanupAction.Vendor => this.Stack.VendorUnitPrice * this.Quantity,
+        CleanupAction.Market => (this.MarketTotal ?? 0) * this.Quantity / Math.Max(1, this.Stack.Quantity),
+        CleanupAction.Deliver => this.Stack.Def.ExpertDeliverySeals,
         _ => 0,
     };
 }
@@ -70,6 +77,15 @@ public sealed record AdvisorContext(
     IReadOnlyDictionary<uint, JobInfo> Jobs,
     DateTimeOffset Now)
 {
+    /// <summary>Desynthesis stops teaching anything once the skill is this far above the item level.</summary>
+    public const int DesynthSkillMargin = 50;
+
+    /// <summary>True once the Grand Company accepts expert deliveries.</summary>
+    public bool CanDeliver { get; init; }
+
+    /// <summary>Desynthesis skill by crafter. Crafters who cannot do it yet are missing.</summary>
+    public IReadOnlyDictionary<uint, float> DesynthSkills { get; init; } = new Dictionary<uint, float>();
+
     public int BestGearsetItemLevel { get; } = Gearsets.Count == 0 ? 0 : Gearsets.Max(g => g.ItemLevel);
 }
 
@@ -101,7 +117,7 @@ public static class Advisor
         var (action, reason) = protections.FirstOrDefault(p => p.IsHard) is { } hard
             ? (CleanupAction.Keep, hard.Text)
             : rule is not null
-                ? ApplyRule(verdict, rule)
+                ? ApplyRule(verdict, rule, context)
                 : protections.Count > 0
                     ? (CleanupAction.Keep, protections[0].Text)
                     : Automatic(verdict, settings, context);
@@ -109,7 +125,7 @@ public static class Advisor
         return verdict with { Action = action, Reason = reason };
     }
 
-    private static (CleanupAction Action, string Reason) ApplyRule(Verdict verdict, ItemRule rule)
+    private static (CleanupAction Action, string Reason) ApplyRule(Verdict verdict, ItemRule rule, AdvisorContext context)
     {
         var stack = verdict.Stack;
         return rule.Action switch
@@ -121,6 +137,12 @@ public static class Advisor
             RuleAction.Market => (CleanupAction.Market, "Your rule: always list on the market"),
             RuleAction.Discard when stack.CanDiscard => (CleanupAction.Discard, "Your rule: always discard"),
             RuleAction.Discard => (CleanupAction.Keep, "The game does not allow discarding this"),
+            RuleAction.Deliver when !stack.CanDeliver => (CleanupAction.Keep, "Your Grand Company does not take this"),
+            RuleAction.Deliver when !context.CanDeliver => (CleanupAction.Keep, "Expert delivery needs the rank of Sergeant Second Class"),
+            RuleAction.Deliver => (CleanupAction.Deliver, "Your rule: always hand in for seals"),
+            RuleAction.Desynth when !stack.CanDesynth => (CleanupAction.Keep, "Cannot be desynthesized"),
+            RuleAction.Desynth when !context.DesynthSkills.ContainsKey(stack.Def.DesynthJobId) => (CleanupAction.Keep, "You cannot desynthesize this yet"),
+            RuleAction.Desynth => (CleanupAction.Desynth, "Your rule: always desynthesize"),
             _ => (CleanupAction.Keep, "Locked by you"),
         };
     }
@@ -129,7 +151,7 @@ public static class Advisor
     {
         var stack = verdict.Stack;
         var policy = settings.PolicyFor(stack.Def.Kind);
-        if (policy is { Vendor: false, Market: false, Discard: false })
+        if (policy is { Vendor: false, Market: false, Discard: false, Deliver: false, Desynth: false })
             return (CleanupAction.Keep, $"{stack.Def.Kind.Label()} are left alone");
 
         if (stack.CanListOnMarket && verdict.Quote is null)
@@ -142,7 +164,12 @@ public static class Advisor
         var beatsVendor = marketTotal > 0 && marketTotal >= verdict.VendorTotal * market.VendorAdvantage;
         string? marketObstacle = null;
 
-        if (policy.Market && beatsVendor && marketTotal >= market.MinimumProfit)
+        var canVendor = policy.Vendor && stack.CanSellToVendor;
+        var canDeliver = policy.Deliver && stack.CanDeliver && context.CanDeliver;
+        var canDesynth = policy.Desynth && stack.CanDesynth && WorthDesynthesizing(stack.Def, settings, context);
+        var sealsWorth = canDeliver ? stack.Def.ExpertDeliverySeals * (double)settings.GilPerSeal : 0;
+
+        if (policy.Market && beatsVendor && marketTotal >= market.MinimumProfit && marketTotal >= sealsWorth)
         {
             var sales = verdict.Quote!.For(stack.IsHq).DailySales;
             var age = context.Now - (verdict.Quote.UploadedAt ?? DateTimeOffset.MinValue);
@@ -154,7 +181,7 @@ public static class Advisor
                 return (CleanupAction.Market, MarketReason(marketTotal, verdict.VendorTotal));
         }
 
-        if (policy.Vendor && stack.CanSellToVendor)
+        if (canVendor || canDeliver || canDesynth)
         {
             if (beatsVendor && marketTotal >= settings.VendorGuard)
             {
@@ -163,6 +190,11 @@ public static class Advisor
                     : $"Worth about {marketTotal:N0} gil on the market, but {marketObstacle}");
             }
 
+            // Desynthesis has to be switched on, so whoever does that prefers it over the rest.
+            if (canDesynth)
+                return (CleanupAction.Desynth, "Can be desynthesized for materials");
+            if (canDeliver && (!canVendor || sealsWorth > verdict.VendorTotal))
+                return (CleanupAction.Deliver, $"Your Grand Company pays {stack.Def.ExpertDeliverySeals:N0} seals");
             return (CleanupAction.Vendor, VendorReason(stack, marketTotal, verdict.VendorTotal, beatsVendor));
         }
 
@@ -170,6 +202,45 @@ public static class Advisor
             return (CleanupAction.Discard, "Nobody buys this");
 
         return (CleanupAction.Keep, marketObstacle is null ? "Not worth selling" : $"Could be listed, but {marketObstacle}");
+    }
+
+    private static bool WorthDesynthesizing(ItemDef def, CleanupSettings settings, AdvisorContext context) =>
+        context.DesynthSkills.TryGetValue(def.DesynthJobId, out var skill)
+        && (!settings.DesynthOnlyForSkill || skill < def.ItemLevel + AdvisorContext.DesynthSkillMargin);
+
+    /// <summary>
+    /// Holds back what the player always wants to have. Needs all stacks at once, as one item may be spread over several.
+    /// Stacks that stay anyway count first, then high quality ones, then the smallest.
+    /// </summary>
+    public static List<Verdict> Reserve(IReadOnlyList<Verdict> verdicts, ItemRules rules)
+    {
+        var result = verdicts.ToList();
+        foreach (var (itemId, amount) in rules.KeepAtLeast)
+        {
+            var missing = amount;
+            var stacks = result.Index()
+                .Where(e => e.Item.Stack.Def.Id == itemId)
+                .OrderBy(e => e.Item.Action == CleanupAction.Keep ? 0 : 1)
+                .ThenByDescending(e => e.Item.Stack.IsHq)
+                .ThenBy(e => e.Item.Stack.Quantity)
+                .ToList();
+            foreach (var (index, verdict) in stacks)
+            {
+                if (missing <= 0)
+                    break;
+
+                var held = Math.Min(missing, verdict.Stack.Quantity);
+                missing -= held;
+                if (verdict.Action == CleanupAction.Keep)
+                    continue;
+
+                result[index] = held == verdict.Stack.Quantity
+                    ? verdict with { Action = CleanupAction.Keep, Reason = $"You always keep {amount:N0} of these" }
+                    : verdict with { Reserved = held, Reason = $"{verdict.Reason}, {held:N0} stay" };
+            }
+        }
+
+        return result;
     }
 
     private static string MarketReason(long marketTotal, long vendorTotal) => vendorTotal switch
@@ -228,7 +299,7 @@ public static class Advisor
             Add(ProtectionKind.ExchangeCurrency, "Can be traded in at an exchange vendor");
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
-        if (settings.KeepRarity > 0 && def.Rarity >= settings.KeepRarity)
+        if (settings.KeepRarity > 0 && def.EffectiveRarity >= settings.KeepRarity)
             Add(ProtectionKind.Rarity, "Rare item");
         if (settings.KeepUniqueUntradable && def is { Unique: true, Untradable: true })
             Add(ProtectionKind.UniqueUntradable, "Unique and untradable, hard to replace");
@@ -267,8 +338,6 @@ public static class Advisor
     private static List<string> Tips(ItemStack stack, List<Protection> protections)
     {
         var tips = new List<string>();
-        if (stack.Def.ExpertDeliverySeals > 0 && protections.All(p => p.Kind is not (ProtectionKind.Equipped or ProtectionKind.Gearset)))
-            tips.Add($"Expert delivery pays {stack.Def.ExpertDeliverySeals:N0} company seals");
         if (stack.Def is { Marketable: true, IsGear: true } && !stack.CanListOnMarket)
             tips.Add("Has been worn, so it can no longer be listed on the market");
         return tips;

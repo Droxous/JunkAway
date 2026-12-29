@@ -99,9 +99,26 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
     {
         ui.SectionTitle("By type of item", "What may happen automatically to items without a rule of their own. Protected items stay out of it either way.");
         this.Toggle("Include the armoury chest", this.Cleanup.IncludeArmoury, v => this.Cleanup.IncludeArmoury = v);
+        this.Toggle(
+            "Only desynthesize what can still raise your skill",
+            this.Cleanup.DesynthOnlyForSkill,
+            v => this.Cleanup.DesynthOnlyForSkill = v,
+            $"Leaves gear alone once your skill is {AdvisorContext.DesynthSkillMargin} above its item level.");
+        var gilPerSeal = this.Cleanup.GilPerSeal;
+        ImGui.SetNextItemWidth(130 * app.Scale);
+        if (ImGui.InputFloat("##seal", ref gilPerSeal, 0.1f, 1f, "%.1f"))
+        {
+            this.Cleanup.GilPerSeal = Math.Clamp(gilPerSeal, 0, 1000);
+            app.ConfigChanged();
+        }
+
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text("gil is what a company seal is worth to you");
+        ui.Tooltip("Gear goes to your Grand Company when its seals are worth more than what a vendor pays.");
         ImGui.Dummy(ui.S(0, 2));
 
-        using var table = ImRaii.Table("kinds", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX, new Vector2(560 * app.Scale, 0));
+        using var table = ImRaii.Table("kinds", 6, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX, new Vector2(700 * app.Scale, 0));
         if (!table)
             return;
 
@@ -109,6 +126,8 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
         ImGui.TableSetupColumn("Vendor", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
         ImGui.TableSetupColumn("Market", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
         ImGui.TableSetupColumn("Discard", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
+        ImGui.TableSetupColumn("Seals", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
+        ImGui.TableSetupColumn("Desynth", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
         ImGui.TableHeadersRow();
 
         foreach (var kind in ConfigurableKinds)
@@ -122,6 +141,10 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
             this.PolicyCell("vendor", policy.Vendor, v => policy.Vendor = v, Theme.Vendor, "Sell to a vendor when that is the best offer");
             this.PolicyCell("market", policy.Market, v => policy.Market = v, Theme.Market, "List on the market when it is worth it");
             this.PolicyCell("discard", policy.Discard, v => policy.Discard = v, Theme.Discard, "Throw away, but only if neither vendors nor players can buy it");
+            if (!CleanupSettings.IsGearKind(kind))
+                continue;
+            this.PolicyCell("deliver", policy.Deliver, v => policy.Deliver = v, Theme.Deliver, "Hand in to your Grand Company when that beats the vendor");
+            this.PolicyCell("desynth", policy.Desynth, v => policy.Desynth = v, Theme.Desynth, "Desynthesize instead of vendoring or handing in. Listing on the market still comes first.");
         }
     }
 
@@ -202,7 +225,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
     private void DrawBehavior()
     {
         ui.SectionTitle("Runs");
-        this.Toggle("Ask before selling and listing", this.Config.ConfirmRuns, v => this.Config.ConfirmRuns = v, "Discarding always asks.");
+        this.Toggle("Ask before selling and listing", this.Config.ConfirmRuns, v => this.Config.ConfirmRuns = v, "Discarding, desynthesizing and handing in always ask.");
         this.Number("Pause between items", this.Config.ActionDelay, Configuration.MinimumActionDelay, 5000, v => this.Config.ActionDelay = v, "ms", "A little random variation is added on top.", 50);
         this.Toggle("Show buttons next to vendor and retainer windows", this.Config.ShowOverlay, v => this.Config.ShowOverlay = v);
 
@@ -211,6 +234,13 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
         this.Toggle("Organize after every clean-up run", this.Config.OrganizeAfterCleanup, v => this.Config.OrganizeAfterCleanup = v);
         this.Toggle("Organize when changing zones", this.Config.OrganizeOnZoneChange, v => this.Config.OrganizeOnZoneChange = v);
         this.Toggle("Combine partial stacks when organizing", this.Config.MergeStacksBeforeOrganizing, v => this.Config.MergeStacksBeforeOrganizing = v);
+
+        ui.SectionTitle("Storage");
+        this.Toggle(
+            "Start another stack when the stored ones are full",
+            this.Config.StoreStartsNewStacks,
+            v => this.Config.StoreStartsNewStacks = v,
+            "Applies to storing duplicates with your retainers or in the saddlebag. When off, existing stacks are only filled up.");
 
         ui.SectionTitle("Commands");
         foreach (var (command, description) in Plugin.CommandHelp)

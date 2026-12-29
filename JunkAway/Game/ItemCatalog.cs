@@ -11,8 +11,6 @@ internal sealed class ItemCatalog
     /// <summary>Lower ids are gil, crystals and similar, which special shops reference for other reasons.</summary>
     private const uint FirstRegularItem = 100;
 
-    private const int GreenRarity = 2;
-
     private readonly Dictionary<uint, ItemDef?> definitions = [];
     private readonly Dictionary<uint, ulong> jobMasks = [];
     private readonly List<(PropertyInfo Property, uint JobId)> jobColumns = [];
@@ -70,7 +68,7 @@ internal sealed class ItemCatalog
         var slot = SlotOf(row.EquipSlotCategory.ValueNullable);
         var itemLevel = (int)row.LevelItem.RowId;
         var category = row.ItemUICategory.ValueNullable;
-        var seals = slot is not null && slot != GearSlot.SoulCrystal && row.Rarity >= GreenRarity
+        var seals = slot is not null && slot != GearSlot.SoulCrystal && row.Rarity is 2 or 3 or 7
             ? Svc.Data.GetExcelSheet<GCSupplyDutyReward>().GetRowOrDefault((uint)itemLevel)?.SealsExpertDelivery ?? 0
             : 0;
 
@@ -97,6 +95,7 @@ internal sealed class ItemCatalog
             ArmoireStorable = this.armoireItems.Contains(itemId),
             ExchangeCurrency = slot is null && this.exchangeItems.Contains(itemId),
             ExpertDeliverySeals = (int)seals,
+            DesynthJobId = row.Desynth > 0 ? row.ClassJobRepair.RowId : 0,
         };
     }
 

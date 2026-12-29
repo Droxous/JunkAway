@@ -53,7 +53,7 @@ internal sealed class MarketRunner : RetainerRunner
 
             var planned = this.queue.Dequeue();
             this.Status = planned.Stack.Def.Name;
-            if (this.Host.Revalidate(planned.Verdict) is not { } verdict || verdict.Stack.Quantity < planned.Quantity)
+            if (this.Host.Revalidate(planned.Verdict, planned.Quantity) is not { } verdict || verdict.Stack.Quantity < planned.Quantity)
             {
                 this.Skip(planned.Stack, "changed, unticked or protected since the run was planned");
                 continue;

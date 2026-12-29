@@ -5,7 +5,7 @@ using JunkAway.Game;
 
 namespace JunkAway.Runners;
 
-/// <summary>Does something in the sales window of the open retainer, or of all retainers in turn.</summary>
+/// <summary>Does something in a window of the open retainer, or of all retainers in turn.</summary>
 internal abstract class RetainerRunner : Runner, IDisposable
 {
     protected const string SalesWindow = "RetainerSellList";
@@ -52,10 +52,17 @@ internal abstract class RetainerRunner : Runner, IDisposable
 
     protected abstract IEnumerable<float> WorkOnOpenRetainer();
 
+    /// <summary>The entry of the retainer's menu that leads to the work, as a row of the Addon sheet.</summary>
+    protected virtual uint MenuEntry => SellFromInventoryText;
+
+    protected virtual bool IsWorkWindowOpen => GameUi.IsOpen(SalesWindow);
+
+    protected virtual void CloseWorkWindow() => GameUi.Close(SalesWindow);
+
     protected IEnumerable<float> WorkOnRetainers()
     {
         this.ownRetainers = GameActions.ReadOwnRetainerIds();
-        if (GameUi.IsOpen(SalesWindow))
+        if (this.IsWorkWindowOpen)
         {
             foreach (var wait in this.WorkOnOpenRetainer())
                 yield return wait;
@@ -114,7 +121,7 @@ internal abstract class RetainerRunner : Runner, IDisposable
             yield return wait;
     }
 
-    /// <summary>Calls a retainer, does the work in its sales window, and sends it away again.</summary>
+    /// <summary>Calls a retainer, does the work, and sends it away again.</summary>
     private IEnumerable<float> VisitRetainer(uint index, string name)
     {
         this.Status = $"Calling {name}";
@@ -124,10 +131,10 @@ internal abstract class RetainerRunner : Runner, IDisposable
         foreach (var wait in SkipDialogueUntil("SelectString", 15))
             yield return wait;
         yield return this.Pause;
-        if (!GameUi.SelectMenuEntry(SellFromInventoryText))
-            throw new RunAbortedException($"{name} does not offer to sell items from your inventory");
+        if (!GameUi.SelectMenuEntry(this.MenuEntry))
+            throw new RunAbortedException($"{name} does not offer what is needed");
 
-        foreach (var wait in WaitFor(() => GameUi.IsOpen("RetainerSellList"), 10))
+        foreach (var wait in WaitFor(() => this.IsWorkWindowOpen, 10))
             yield return wait;
         yield return this.Pause;
 
@@ -135,7 +142,7 @@ internal abstract class RetainerRunner : Runner, IDisposable
             yield return wait;
 
         this.Status = $"Dismissing {name}";
-        GameUi.Close("RetainerSellList");
+        this.CloseWorkWindow();
         foreach (var wait in WaitFor(() => GameUi.IsOpen("SelectString"), 10))
             yield return wait;
         yield return this.Pause;

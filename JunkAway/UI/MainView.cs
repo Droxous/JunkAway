@@ -100,9 +100,9 @@ internal sealed class MainView
         {
             this.app.Config.PracticeMode = value;
             this.app.ConfigChanged();
-        }, "While practice mode is on, runs only show what they would do. Organizing always works, as it cannot lose anything.");
+        }, "While practice mode is on, runs only show what they would do. Organizing and storing always work, as they cannot lose anything.");
         if (practice)
-            Widgets.Wrapped("Nothing is sold or discarded until you switch this off.", Theme.Vendor);
+            Widgets.Wrapped("Nothing is sold or destroyed until you switch this off.", Theme.Vendor);
     }
 
     private void DrawNavigation(Page page, FontAwesomeIcon icon, string label)

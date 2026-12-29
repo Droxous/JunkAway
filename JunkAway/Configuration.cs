@@ -6,7 +6,9 @@ namespace JunkAway;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 1;
+    public const int CurrentVersion = 2;
+
+    public int Version { get; set; } = CurrentVersion;
 
     /// <summary>While on, runs only report what they would do.</summary>
     public bool PracticeMode { get; set; } = true;
@@ -30,8 +32,22 @@ public sealed class Configuration : IPluginConfiguration
 
     public bool MergeStacksBeforeOrganizing { get; set; } = true;
 
+    /// <summary>When storing duplicates, continue in a free slot once the existing stacks are full.</summary>
+    public bool StoreStartsNewStacks { get; set; }
+
     /// <summary>Pause between two actions, in milliseconds. A little random variation is added on top.</summary>
     public int ActionDelay { get; set; } = 350;
 
     public const int MinimumActionDelay = 150;
+
+    /// <summary>Brings settings that an older version saved up to date. Returns false when there was nothing to do.</summary>
+    public bool Upgrade()
+    {
+        if (this.Version >= CurrentVersion)
+            return false;
+
+        this.Cleanup.EnableDeliveries();
+        this.Version = CurrentVersion;
+        return true;
+    }
 }

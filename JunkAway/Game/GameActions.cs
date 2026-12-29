@@ -21,7 +21,9 @@ internal static unsafe class GameActions
     public const int RetainerMarketSlots = 20;
 
     // Values of the context menu entries registered by AgentRetainer.
+    private const ulong RetainerEntrust = 1;
     private const ulong RetainerPutUpForSale = 2;
+    private const ulong RetainerEntrustQuantity = 4;
     private const ulong RetainerSellToVendor = 5;
 
     /// <summary>Where a vendor sale would go through right now.</summary>
@@ -160,6 +162,14 @@ internal static unsafe class GameActions
     /// <summary>Moves an item to another slot, or onto a stack of the same item.</summary>
     public static void Move(uint fromContainer, int fromSlot, uint toContainer, int toSlot) =>
         InventoryManager.Instance()->MoveItemSlot((InventoryType)fromContainer, (ushort)fromSlot, (InventoryType)toContainer, (ushort)toSlot, true);
+
+    /// <summary>Moves part of a stack into a free bag slot of the game's choosing.</summary>
+    public static void Split(uint container, int slot, int quantity) =>
+        InventoryManager.Instance()->SplitItem((InventoryType)container, (ushort)slot, quantity);
+
+    /// <summary>Gives a stack to the open retainer. When asking for a quantity, the game opens a window for it.</summary>
+    public static void EntrustToRetainer(uint container, int slot, bool askQuantity) => AgentRetainer.Instance()->InventoryContextEvent.HandleCallback(
+        (uint)slot, (InventoryType)container, 0, askQuantity ? RetainerEntrustQuantity : RetainerEntrust);
 
     private static ShopEventHandler* ActiveShop()
     {

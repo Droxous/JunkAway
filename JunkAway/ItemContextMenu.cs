@@ -37,7 +37,7 @@ internal sealed class ItemContextMenu : IDisposable
     private List<MenuItem> CreateEntries(uint itemId, bool hq, RuleAction? current)
     {
         var entries = new List<MenuItem>();
-        foreach (var option in new RuleAction?[] { RuleAction.Lock, RuleAction.Vendor, RuleAction.Market, RuleAction.Discard, null })
+        foreach (var option in RuleMenu.Options(this.app.FindItem(itemId)).Cast<RuleAction?>().Append(null))
         {
             entries.Add(new MenuItem
             {

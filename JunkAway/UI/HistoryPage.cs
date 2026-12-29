@@ -20,6 +20,20 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
         ImGui.SameLine(0, 44 * app.Scale);
         this.DrawTotal("Listed on the market", Widgets.Gil(Sum(real, CleanupAction.Market)), Theme.Market);
         ImGui.SameLine(0, 44 * app.Scale);
+        var seals = Sum(real, CleanupAction.Deliver);
+        if (seals > 0)
+        {
+            this.DrawTotal("Handed in", $"{seals:N0} seals", Theme.Deliver);
+            ImGui.SameLine(0, 44 * app.Scale);
+        }
+
+        var desynthesized = real.Count(e => e.Action == CleanupAction.Desynth);
+        if (desynthesized > 0)
+        {
+            this.DrawTotal("Desynthesized", $"{desynthesized:N0} items", Theme.Desynth);
+            ImGui.SameLine(0, 44 * app.Scale);
+        }
+
         this.DrawTotal("Discarded", $"{real.Count(e => e.Action == CleanupAction.Discard)} stacks", Theme.Discard);
         ImGui.Dummy(ui.S(0, 2));
 
@@ -75,7 +89,7 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
         ImGui.TableSetupColumn("When", ImGuiTableColumnFlags.WidthFixed, 130 * app.Scale);
         ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("What happened", ImGuiTableColumnFlags.WidthFixed, 250 * app.Scale);
-        ImGui.TableSetupColumn("Gil", ImGuiTableColumnFlags.WidthFixed, 110 * app.Scale);
+        ImGui.TableSetupColumn("Earned", ImGuiTableColumnFlags.WidthFixed, 110 * app.Scale);
         ImGui.TableHeadersRow();
 
         var clipper = ImGui.ImGuiListClipper();
@@ -103,12 +117,14 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
                     _ when entry.IsPriceChange => $"Price changed from {entry.OldPrice:N0}",
                     CleanupAction.Vendor => "Sold to vendor",
                     CleanupAction.Market => "Listed on market",
+                    CleanupAction.Deliver => "Handed in for seals",
+                    CleanupAction.Desynth => "Desynthesized",
                     _ => "Discarded",
                 };
                 Widgets.Text(entry.Practice ? $"{action} (practice)" : action, entry.Practice ? Theme.Faint : Theme.ForAction(entry.Action));
 
                 ImGui.TableNextColumn();
-                Widgets.Text(entry.Gil > 0 ? $"{entry.Gil:N0}" : "-", entry.Practice ? Theme.Faint : Theme.Text);
+                Widgets.Text(entry.Gil > 0 ? entry.Action == CleanupAction.Deliver ? $"{entry.Gil:N0} seals" : $"{entry.Gil:N0}" : "-", entry.Practice ? Theme.Faint : Theme.Text);
             }
         }
 
