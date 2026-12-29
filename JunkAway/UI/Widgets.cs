@@ -110,6 +110,36 @@ internal sealed class Widgets(IApp app)
         return clicked;
     }
 
+    /// <summary>Takes the place of a button that has nothing to do yet, and says why.</summary>
+    public void Notice(FontAwesomeIcon icon, string text, string tooltip, float width)
+    {
+        var glyph = icon.ToIconString();
+        Vector2 iconSize;
+        using (app.PushIconFont())
+            iconSize = ImGui.CalcTextSize(glyph);
+        var textSize = ImGui.CalcTextSize(text);
+        var gap = 8 * this.Scale;
+        var size = new Vector2(width, ImGui.GetFrameHeight());
+        var origin = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(size);
+        this.Tooltip(tooltip);
+
+        // Without room for everything, the text matters more than the icon.
+        var showIcon = iconSize.X + gap + textSize.X <= width - gap;
+        var content = textSize.X + (showIcon ? iconSize.X + gap : 0);
+        var start = origin + new Vector2(Math.Max(0, (size.X - content) / 2), 0);
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(origin, origin + size, Theme.PanelHover.U32(), 5 * this.Scale);
+        if (showIcon)
+        {
+            using (app.PushIconFont())
+                draw.AddText(start + new Vector2(0, (size.Y - iconSize.Y) / 2), Theme.Faint.U32(), glyph);
+            start.X += iconSize.X + gap;
+        }
+
+        draw.AddText(start + new Vector2(0, (size.Y - textSize.Y) / 2), Theme.Muted.U32(), text);
+    }
+
     /// <summary>A square button without a background until hovered.</summary>
     public bool IconButton(string id, FontAwesomeIcon icon, string tooltip, Vector4? color = null, bool enabled = true)
     {

@@ -98,6 +98,45 @@ public sealed class ItemRules
         else
             this.Entries[key] = new ItemRule { Action = action.Value };
     }
+
+    /// <summary>Removes many rules at once. An amount to keep goes along with the last rule of its item.</summary>
+    /// <returns>What was removed, for <see cref="Restore"/>.</returns>
+    public ItemRules Remove(IEnumerable<uint> keys)
+    {
+        var removed = new ItemRules();
+        var items = new HashSet<uint>();
+        foreach (var key in keys.ToList())
+        {
+            items.Add(Split(key).ItemId);
+            if (this.Entries.Remove(key, out var rule))
+                removed.Entries[key] = rule;
+        }
+
+        foreach (var itemId in items)
+        {
+            var hasRule = this.Entries.ContainsKey(Key(itemId, false)) || this.Entries.ContainsKey(Key(itemId, true));
+            if (!hasRule && this.KeepAtLeast.Remove(itemId, out var amount))
+                removed.KeepAtLeast[itemId] = amount;
+        }
+
+        return removed;
+    }
+
+    /// <summary>Brings removed rules back, except where the player has decided something else in the meantime.</summary>
+    public void Restore(ItemRules removed)
+    {
+        // A lock covers both qualities, so whether an item is taken has to be known before anything is added.
+        var taken = this.Entries.Keys.Select(key => Split(key).ItemId).ToHashSet();
+        foreach (var (key, rule) in removed.Entries)
+        {
+            var itemId = Split(key).ItemId;
+            if (rule.Action == RuleAction.Lock ? !taken.Contains(itemId) : !this.IsLocked(itemId))
+                this.Entries.TryAdd(key, rule);
+        }
+
+        foreach (var (itemId, amount) in removed.KeepAtLeast)
+            this.KeepAtLeast.TryAdd(itemId, amount);
+    }
 }
 
 /// <summary>What may happen automatically to a family of items that has no rule of its own.</summary>

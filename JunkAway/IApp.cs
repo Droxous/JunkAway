@@ -7,9 +7,17 @@ namespace JunkAway;
 /// <summary>Progress of the current run, or outcome of the last one.</summary>
 internal sealed record RunView(string Title, string Status, int Done, int Skipped, int Total, long Gil, bool Practice, bool IsRunning, bool IsError, long Seals = 0);
 
+/// <summary>Why something cannot be started at the moment.</summary>
+/// <param name="Short">What to do about it, in as few words as fit on a button.</param>
+internal sealed record Obstacle(string Short, string Detail);
+
 /// <summary>One sortable area: the bags, or a section of the armoury chest.</summary>
 internal sealed record OrganizeSection(string Name, int SlotCount, IReadOnlyList<PlacedItem> Items, Arrangement Arrangement)
 {
+    public const string InventoryName = "Inventory";
+
+    public bool IsInventory => this.Name == InventoryName;
+
     public int Moved { get; } = Arrangement.MovedItems(Items);
 }
 
@@ -55,7 +63,7 @@ internal interface IApp
     void SetRule(uint itemId, bool hq, RuleAction? action);
 
     /// <summary>Why an action cannot be started at the moment, or null when it can.</summary>
-    string? WhyNot(CleanupAction action);
+    Obstacle? WhyNot(CleanupAction action);
 
     void Start(CleanupAction action);
 

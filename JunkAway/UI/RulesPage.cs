@@ -19,6 +19,9 @@ internal sealed class RulesPage(IApp app, Widgets ui)
     private DateTime noticeUntil;
     private ItemRules? offered;
 
+    private readonly HashSet<uint> picked = [];
+    private ItemRules? removed;
+
     public void Draw()
     {
         ui.Heading("Locks & rules", "Locked items always stay with you, whatever else is configured. You can also right-click any item in your inventory.");
@@ -99,6 +102,8 @@ internal sealed class RulesPage(IApp app, Widgets ui)
             .ThenBy(row => row.Def?.Name, StringComparer.CurrentCulture)
             .ToList();
         ui.SectionTitle($"Your rules ({rows.Count})");
+        this.picked.IntersectWith(rows.Select(row => row.Key));
+        this.DrawRemoval(rows.ConvertAll(row => row.Key));
         if (rows.Count == 0)
         {
             Widgets.Wrapped("Nothing yet. Lock an item to keep it safe, or tell JunkAway to always sell something.", Theme.Muted);
@@ -112,9 +117,11 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         foreach (var (key, rule, hq, def) in rows)
         {
             using var id = ImRaii.PushId(key.ToString());
+            this.DrawPick(key);
             if (def is null)
             {
                 // Can happen after downgrading or with hand-edited files.
+                ImGui.AlignTextToFramePadding();
                 Widgets.Text($"Unknown item {key}", Theme.Faint);
                 continue;
             }
@@ -127,10 +134,7 @@ internal sealed class RulesPage(IApp app, Widgets ui)
             this.DrawKeepButton(def.Id);
             ImGui.SameLine(0, 0);
             if (ui.IconButton("remove", FontAwesomeIcon.Times, "Remove this rule"))
-            {
-                rules.SetAmountToKeep(def.Id, 0);
-                app.SetRule(def.Id, hq, null);
-            }
+                this.Remove([key]);
 
             if (rules.AmountToKeep(def.Id) > 0 && rule?.Action != RuleAction.Lock)
             {
@@ -152,6 +156,100 @@ internal sealed class RulesPage(IApp app, Widgets ui)
 
             ui.Tooltip("Never list one of these for less. Click to edit.");
         }
+    }
+
+    private void DrawPick(uint key)
+    {
+        var size = ImGui.GetFrameHeight();
+        var start = ImGui.GetCursorPos();
+        using (ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(3, 3)))
+        {
+            ImGui.SetCursorPosY(start.Y + ((size - ImGui.GetFrameHeight()) / 2));
+            var isPicked = this.picked.Contains(key);
+            if (ImGui.Checkbox("##pick", ref isPicked))
+            {
+                if (isPicked)
+                    this.picked.Add(key);
+                else
+                    this.picked.Remove(key);
+            }
+        }
+
+        ImGui.SetCursorPos(start + new Vector2(size + (4 * app.Scale), 0));
+    }
+
+    /// <summary>Tick everything, remove what is ticked, remove everything, and take that back.</summary>
+    private void DrawRemoval(List<uint> keys)
+    {
+        const string popupName = "remove all rules";
+        if (keys.Count > 0)
+        {
+            using (ImRaii.PushId("all"))
+            {
+                var all = this.picked.Count == keys.Count;
+                var start = ImGui.GetCursorPos();
+                var size = ImGui.GetFrameHeight();
+                using (ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(3, 3)))
+                {
+                    ImGui.SetCursorPosY(start.Y + ((size - ImGui.GetFrameHeight()) / 2));
+                    if (ImGui.Checkbox("##pick", ref all))
+                    {
+                        this.picked.Clear();
+                        if (all)
+                            this.picked.UnionWith(keys);
+                    }
+                }
+
+                ui.Tooltip("Tick or untick every rule");
+                ImGui.SetCursorPos(start + new Vector2(size + (4 * app.Scale), 0));
+            }
+
+            var count = this.picked.Count;
+            if (ui.Button("remove picked", FontAwesomeIcon.TrashAlt, count > 0 ? $"Remove {count} ticked" : "Remove ticked", count > 0 ? Theme.Discard : null, count > 0))
+                this.Remove(this.picked);
+            ui.Tooltip(count > 0 ? "The items themselves stay, only your rules for them are removed." : "Tick the rules you want to remove first.");
+            ImGui.SameLine();
+            if (ui.Button("remove all", FontAwesomeIcon.Times, "Remove all"))
+                ImGui.OpenPopup(popupName);
+        }
+
+        if (this.removed is not null)
+        {
+            if (keys.Count > 0)
+                ImGui.SameLine();
+            if (ui.Button("undo", FontAwesomeIcon.Undo, "Undo", Theme.Accent))
+            {
+                app.Config.Cleanup.Rules.Restore(this.removed);
+                this.removed = null;
+                app.ConfigChanged();
+            }
+
+            ui.Tooltip("Brings back the rules you removed last");
+        }
+
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(12, 12));
+        using var popup = ImRaii.Popup(popupName);
+        if (!popup)
+            return;
+
+        ImGui.Text($"Remove all {keys.Count} rules, including your locks?");
+        Widgets.Text("JunkAway then decides on its own again what may be sold.", Theme.Muted);
+        if (ui.Button("yes", FontAwesomeIcon.TrashAlt, "Remove all", Theme.Discard, filled: true))
+        {
+            this.Remove(keys);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (ui.Button("no", FontAwesomeIcon.Times, "Cancel", Theme.Muted))
+            ImGui.CloseCurrentPopup();
+    }
+
+    private void Remove(IEnumerable<uint> keys)
+    {
+        this.removed = app.Config.Cleanup.Rules.Remove(keys);
+        this.picked.Clear();
+        app.ConfigChanged();
     }
 
     private void DrawSuggestions(List<Verdict> suggestions)
@@ -325,6 +423,7 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         if (ui.Button("replace", FontAwesomeIcon.ExchangeAlt, "Replace mine", Theme.Discard, width: width))
         {
             app.Config.Cleanup.Rules = theirs;
+            this.removed = null;
             app.ConfigChanged();
             Finish();
         }

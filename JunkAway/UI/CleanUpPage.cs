@@ -108,20 +108,37 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
 
         ImGui.AlignTextToFramePadding();
         ui.Icon(isDelivery ? FontAwesomeIcon.Medal : FontAwesomeIcon.Recycle, color);
-        ImGui.SameLine();
-        Widgets.Text(isDelivery ? "Grand Company" : "Desynthesis", Theme.Muted);
+
+        // The amount says enough when there is little room.
+        if (!isDelivery || width > 480 * app.Scale)
+        {
+            ImGui.SameLine();
+            Widgets.Text(isDelivery ? "Grand Company" : "Desynthesis", Theme.Muted);
+        }
+
         if (isDelivery)
         {
             ImGui.SameLine();
             Widgets.Text($"{selected.Sum(v => v.Value):N0} seals", selected.Count > 0 ? Theme.Text : Theme.Faint);
         }
 
-        var buttonWidth = 130 * app.Scale;
-        var enabled = selected.Count > 0 && obstacle is null;
+        var buttonWidth = 160 * app.Scale;
         ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
-        if (ui.Button("start", FontAwesomeIcon.Play, isDelivery ? $"Deliver {selected.Count}" : $"Desynth {selected.Count}", color, enabled, buttonWidth, filled: enabled))
+        if (selected.Count == 0)
+        {
+            ui.Notice(FontAwesomeIcon.Check, "Nothing ticked", "Tick gear in the list below to include it.", buttonWidth);
+            return;
+        }
+
+        if (obstacle is not null)
+        {
+            ui.Notice(FontAwesomeIcon.InfoCircle, obstacle.Short, obstacle.Detail, buttonWidth);
+            return;
+        }
+
+        if (ui.Button("start", FontAwesomeIcon.Play, isDelivery ? $"Deliver {selected.Count}" : $"Desynth {selected.Count}", color, width: buttonWidth, filled: true))
             this.Begin(action);
-        ui.Tooltip(obstacle ?? (isDelivery ? "Hand gear in to your Grand Company for seals" : "Break gear down for materials"));
+        ui.Tooltip(isDelivery ? "Hand gear in to your Grand Company for seals" : "Break gear down for materials");
     }
 
     private void Begin(CleanupAction action)
@@ -162,8 +179,9 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
 
         var obstacle = app.WhyNot(action);
         Widgets.Text(
-            count == 0 ? "Nothing to do" : obstacle ?? action switch
+            count == 0 ? this.NothingToDo(action) : action switch
             {
+                _ when obstacle is not null => $"{count} {Noun(action, count)} waiting",
                 _ when app.Config.PracticeMode => "Practice run, nothing is touched",
                 CleanupAction.Market => "After tax, if everything sells",
                 CleanupAction.Discard => "Cannot be undone",
@@ -173,8 +191,8 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
 
         var label = action switch
         {
-            CleanupAction.Vendor => $"Sell {count} {(count == 1 ? "stack" : "stacks")}",
-            CleanupAction.Market => $"Create {count} {(count == 1 ? "listing" : "listings")}",
+            CleanupAction.Vendor => $"Sell {count} {Noun(action, count)}",
+            CleanupAction.Market => $"Create {count} {Noun(action, count)}",
             _ => $"Discard {count}",
         };
         ImGui.SetCursorPosY(height - ImGui.GetFrameHeight() - (12 * app.Scale));
@@ -193,9 +211,46 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             ImGui.SetCursorPos(start);
         }
 
-        if (ui.Button("start", FontAwesomeIcon.Play, label, color, count > 0 && obstacle is null, buttonWidth, filled: count > 0 && obstacle is null))
+        if (count == 0)
+        {
+            ui.Notice(
+                FontAwesomeIcon.Check,
+                action switch
+                {
+                    CleanupAction.Vendor => "Nothing to sell",
+                    CleanupAction.Market => "Nothing to list",
+                    _ => "Nothing to discard",
+                },
+                action == CleanupAction.Discard
+                    ? "Only items that neither vendors nor players buy are discarded on their own, and only for the types you switch on in the settings under \"What to sell\". You can also choose \"Always discard\" in the menu of an item."
+                    : "What may be sold is up to the settings under \"What to sell\" and to your own rules.",
+                buttonWidth);
+        }
+        else if (obstacle is not null)
+        {
+            ui.Notice(FontAwesomeIcon.InfoCircle, obstacle.Short, obstacle.Detail, buttonWidth);
+        }
+        else if (ui.Button("start", FontAwesomeIcon.Play, label, color, width: buttonWidth, filled: true))
+        {
             this.Begin(action);
+        }
     }
+
+    private static string Noun(CleanupAction action, int count) => (action, count) switch
+    {
+        (CleanupAction.Market, 1) => "listing",
+        (CleanupAction.Market, _) => "listings",
+        (_, 1) => "stack",
+        _ => "stacks",
+    };
+
+    private string NothingToDo(CleanupAction action) => action switch
+    {
+        CleanupAction.Vendor => "No junk for vendors",
+        CleanupAction.Market => "Nothing worth listing",
+        _ when !Enum.GetValues<ItemKind>().Any(kind => app.Config.Cleanup.PolicyFor(kind).Discard) => "Switched off for all types",
+        _ => "Nothing worthless found",
+    };
 
     private void DrawRun(RunView run)
     {
