@@ -134,6 +134,8 @@ public static class Advisor
 
         if (stack.CanListOnMarket && verdict.Quote is null)
             return (CleanupAction.Keep, "Market price not checked yet");
+        if (stack.CanListOnMarket && !verdict.Quote!.IsKnown)
+            return (CleanupAction.Keep, "No price information available");
 
         var market = settings.Market;
         var marketTotal = verdict.MarketTotal ?? 0;
@@ -161,7 +163,7 @@ public static class Advisor
                     : $"Worth about {marketTotal:N0} gil on the market, but {marketObstacle}");
             }
 
-            return (CleanupAction.Vendor, VendorReason(marketTotal, verdict.VendorTotal, beatsVendor));
+            return (CleanupAction.Vendor, VendorReason(stack, marketTotal, verdict.VendorTotal, beatsVendor));
         }
 
         if (policy.Discard && stack.CanDiscard && !stack.CanSellToVendor && !stack.CanListOnMarket)
@@ -177,9 +179,9 @@ public static class Advisor
         _ => $"Market pays {(double)marketTotal / vendorTotal:0.#}x the vendor price",
     };
 
-    private static string VendorReason(long marketTotal, long vendorTotal, bool beatsVendor) => marketTotal switch
+    private static string VendorReason(ItemStack stack, long marketTotal, long vendorTotal, bool beatsVendor) => marketTotal switch
     {
-        0 => "Only vendors buy this",
+        0 => stack.CanListOnMarket ? "No demand on the market" : "Only vendors buy this",
         _ when beatsVendor => "Worth too little to list on the market",
         _ when marketTotal > vendorTotal => "The market hardly pays more",
         _ => "A vendor pays the most",

@@ -147,7 +147,7 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
             }
         }
 
-        var controls = 164 * app.Scale;
+        var controls = 192 * app.Scale;
         var removable = group.Type is not (OrganizeGroupType.Kind or OrganizeGroupType.Role);
         ImGui.SameLine(0, 6 * app.Scale);
         var textStart = ImGui.GetCursorScreenPos();
@@ -167,9 +167,20 @@ internal sealed class OrganizePage(IApp app, Widgets ui)
         ui.EnumCombo("##sort", group.Sort, SortLabel, value =>
         {
             group.Sort = value;
+
+            // For numbers, the interesting end is the top.
+            group.Descending = value is not (OrganizeSort.Gear or OrganizeSort.Category or OrganizeSort.Name);
             app.ConfigChanged();
         }, 106 * app.Scale);
         ui.Tooltip("Order within the group");
+        ImGui.SameLine(0, 0);
+        if (ui.IconButton("direction", group.Descending ? FontAwesomeIcon.SortAmountDown : FontAwesomeIcon.SortAmountUp,
+                group.Descending ? "Descending. Click to reverse." : "Ascending. Click to reverse."))
+        {
+            group.Descending = !group.Descending;
+            app.ConfigChanged();
+        }
+
         ImGui.SameLine(0, 0);
         if (ui.IconButton("start", group.Start switch
             {

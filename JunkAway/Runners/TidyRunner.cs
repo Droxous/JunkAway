@@ -17,7 +17,7 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
         var refused = new HashSet<(uint, int)>();
         for (var i = 0; i < MaxMoves; i++)
         {
-            var bags = this.Host.ReadInventory()
+            var bags = this.Host.ReadMovableItems()
                 .Where(s => s.Area == BagArea.Inventory && !refused.Contains((s.Container, s.Slot)))
                 .ToList();
             if (FindMove(bags, mergeStacks, stowGear) is not { } move)

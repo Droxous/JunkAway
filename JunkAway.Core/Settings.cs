@@ -127,6 +127,9 @@ public sealed class MarketSettings
     public int ListingStackSize { get; set; } = 99;
 
     public int MaxListingsPerItem { get; set; } = 2;
+
+    /// <summary>When updating prices, listings that would have to drop by more than this are left for the player to decide.</summary>
+    public int MaxPriceDropPercent { get; set; } = 50;
 }
 
 public sealed class CleanupSettings

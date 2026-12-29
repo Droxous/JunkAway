@@ -134,3 +134,124 @@ public class ListingGuardTests
         Assert.Contains("minimum", ListingGuard.FindProblem(Plan(RuleAction.Market, 5_000), 4_000, market));
     }
 }
+
+public class ScarceDataTests
+{
+    private static MarketQuote Elsewhere(double price) => Quote(sales: 0) with { Nq = new QualityQuote(null, null, null, 0, null, price) };
+
+    private static Verdict Evaluate(MarketQuote quote) => Advisor.Evaluate(Gear(), quote, new CleanupSettings(), Context());
+
+    [Fact]
+    public void ParsesPricesFromTheRestOfTheRegionAndFailedItems()
+    {
+        const string json = """
+            {"results":[{"itemId":1,"nq":{"minListing":{"region":{"price":70}},"averageSalePrice":{"region":{"price":50}}},"hq":{"minListing":{"dc":{"price":90}}}}],"failedItems":[7]}
+            """;
+        var quote = Assert.Single(UniversalisParser.ParseAggregated(json, 73));
+        Assert.Equal(50, quote.Nq.Elsewhere);
+        Assert.Equal(90, quote.Hq.Elsewhere);
+    }
+
+    /// <summary>An item nobody trades on the home world may still be worth a fortune.</summary>
+    [Fact]
+    public void ItemsWithoutHomeWorldDataAreNotVendoredWhenValuableElsewhere()
+    {
+        var verdict = Evaluate(Elsewhere(250_000));
+        Assert.Equal(CleanupAction.Keep, verdict.Action);
+        Assert.Contains("rarely sells", verdict.Reason);
+        Assert.Equal(CleanupAction.Vendor, Evaluate(Elsewhere(300)).Action);
+    }
+
+    [Fact]
+    public void ItemsTheServiceCannotPriceAreKept()
+    {
+        var verdict = Evaluate(MarketQuote.Unknown(100));
+        Assert.Equal(CleanupAction.Keep, verdict.Action);
+        Assert.Contains("No price information", verdict.Reason);
+    }
+
+    [Fact]
+    public void MarketableItemsWithoutAnyDemandAreNotCalledVendorOnly() => Assert.Contains("No demand", Evaluate(Quote(sales: 0)).Reason);
+
+    [Fact]
+    public void FantasyListingsAreCappedByPricesElsewhere()
+    {
+        var quote = Quote(min: 90_000_000, sales: 0) with { Nq = new QualityQuote(90_000_000, null, null, 0, null, 1000) };
+        Assert.Equal(2000, PriceAdvisor.Suggest(Gear(), quote, new MarketSettings())!.UnitPrice);
+    }
+}
+
+public class ReviewRegressionTests
+{
+    private static MarketQuote OnlyElsewhere(double? home, double elsewhere) =>
+        Quote(sales: 0) with { Nq = new QualityQuote(home, null, null, 0, null, elsewhere) };
+
+    /// <summary>A single absurd price in another region must not turn an honest listing at home into bait.</summary>
+    [Fact]
+    public void PricesElsewhereNeverMakeHomeListingsLookLikeBait()
+    {
+        var quote = OnlyElsewhere(1000, 47_000_000);
+        Assert.Equal(999, PriceAdvisor.Suggest(Item(vendor: 10), quote, new MarketSettings())!.UnitPrice);
+
+        LiveListing[] live = [new(1000, false, false, false)];
+        Assert.Equal(999, PriceAdvisor.SuggestLive(Item(vendor: 10), live, quote, new MarketSettings())!.UnitPrice);
+        Assert.Null(Repricer.Decide(Item(vendor: 10), 1500, live, quote, null, new MarketSettings()).NewPrice);
+    }
+
+    [Fact]
+    public void AlwaysListRulesAreNotStoppedByTheSmallestPayout()
+    {
+        var settings = new CleanupSettings();
+        settings.Rules.Set(100, false, RuleAction.Market);
+        var verdict = Advisor.Evaluate(Gear(), Quote(min: 1501, average: 1500), settings, Context());
+        var planned = Assert.Single(MarketPlanner.Plan([verdict], settings.Market));
+        Assert.Null(ListingGuard.FindProblem(planned, planned.UnitPrice, settings.Market));
+    }
+}
+
+public class RepriceTests
+{
+    private static readonly MarketQuote Known = Quote(min: 1000, average: 1000);
+    private readonly MarketSettings settings = new();
+
+    private static LiveListing Other(int price) => new(price, false, false, false);
+
+    private static LiveListing Own(int price) => new(price, false, true, false);
+
+    private RepriceDecision Decide(int current, MarketQuote? quote, ItemRule? rule, params LiveListing[] live) =>
+        Repricer.Decide(Item(vendor: 10), current, live, quote, rule, this.settings);
+
+    [Fact]
+    public void UndercutsCompetitorsAndLeavesTheBestPriceAlone()
+    {
+        Assert.Equal(899, this.Decide(1000, Known, null, Other(900), Own(1000)).NewPrice);
+        Assert.Null(this.Decide(900, Known, null, Own(900), Other(1000)).NewPrice);
+    }
+
+    [Fact]
+    public void DoesNotFollowBaitOrCrashes()
+    {
+        Assert.Null(this.Decide(1000, Known, null, Other(5), Own(1000)).NewPrice);
+        Assert.Contains("too far", this.Decide(5000, Known, null, Other(900)).Reason);
+        Assert.Contains("vendor", this.Decide(12, Quote(min: 10, average: 10), null, Other(10)).Reason);
+    }
+
+    [Fact]
+    public void WithoutPriceHistoryOrListingsNothingChanges()
+    {
+        Assert.Null(this.Decide(1000, null, null, Other(900)).NewPrice);
+        Assert.Null(this.Decide(500, Known, null).NewPrice);
+    }
+
+    [Fact]
+    public void RespectsTheMinimumOfTheRule()
+    {
+        var rule = new ItemRule { Action = RuleAction.Market, MinUnitPrice = 950 };
+        Assert.Equal(950, this.Decide(1000, Known, rule, Other(900)).NewPrice);
+        Assert.Null(this.Decide(950, Known, rule, Other(900)).NewPrice);
+    }
+
+    [Fact]
+    public void LockedItemsKeepTheirPrice() =>
+        Assert.Null(this.Decide(1000, Known, new ItemRule { Action = RuleAction.Lock }, Other(900)).NewPrice);
+}

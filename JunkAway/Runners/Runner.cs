@@ -33,6 +33,12 @@ internal abstract class Runner(IRunnerHost host, string title)
     /// <summary>Gil earned so far. For market listings this is the expected payout.</summary>
     public long Gil { get; protected set; }
 
+    /// <summary>True for runs that open game windows even in practice mode, without confirming anything.</summary>
+    public virtual bool ActsInPractice => false;
+
+    /// <summary>True for runs that other retainer plugins must not interfere with.</summary>
+    public virtual bool UsesRetainers => false;
+
     public abstract IEnumerable<float> Execute();
 
     /// <summary>Puts the game back into a sensible state after a run ended early.</summary>
@@ -69,6 +75,14 @@ internal abstract class Runner(IRunnerHost host, string title)
         this.Done++;
         this.Gil += gil;
         this.Host.History.Add(new HistoryEntry(DateTime.Now, action, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, quantity, gil, this.Practice));
+    }
+
+    protected void RecordPriceChange(ItemStack stack, int oldPrice, int newPrice)
+    {
+        this.failuresInARow = 0;
+        this.Done++;
+        this.Host.History.Add(new HistoryEntry(
+            DateTime.Now, CleanupAction.Market, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, stack.Quantity, newPrice, this.Practice, oldPrice));
     }
 
     protected void Skip(ItemStack stack, string reason)
@@ -108,5 +122,13 @@ internal interface IRunnerHost
     /// <summary>Applies the configured order to bags and armoury chest.</summary>
     int ApplyOrder();
 
-    List<ItemStack> ReadInventory();
+    /// <summary>Items in the bags, except on pages that the player wants left alone.</summary>
+    List<ItemStack> ReadMovableItems();
+
+    ItemStack? ReadSlot(uint container, int slot);
+
+    MarketQuote? GetQuote(uint itemId);
+
+    /// <summary>Requests whatever prices are missing. Returns true once there is nothing left to wait for.</summary>
+    bool HasQuotes(IEnumerable<uint> itemIds);
 }
