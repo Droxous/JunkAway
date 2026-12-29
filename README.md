@@ -70,7 +70,7 @@ https://raw.githubusercontent.com/Droxous/Aethervault/main/repo.json
 
 Instead of building it yourself, you can download the `JunkAway` artifact from the *Actions* tab, unpack it, and use the path of that `JunkAway.dll`.
 
-To publish a release, push a tag such as `v1.0.0`. Raise `Version` in `JunkAway/JunkAway.csproj` first, or Dalamud will not see an update.
+To publish a release, raise `Version` in `JunkAway/JunkAway.csproj`, then create a release with a new tag such as `v1.2.0` on GitHub, or push such a tag. The build adds the files after a few minutes, and the Aethervault picks them up within about an hour.
 
 ## Commands
 
