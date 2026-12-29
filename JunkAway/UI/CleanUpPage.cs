@@ -120,7 +120,22 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             _ => $"Discard {count}",
         };
         ImGui.SetCursorPosY(height - ImGui.GetFrameHeight() - (12 * app.Scale));
-        if (ui.Button("start", FontAwesomeIcon.Play, label, color, count > 0 && obstacle is null, ImGui.GetContentRegionAvail().X, filled: count > 0 && obstacle is null))
+        var buttonWidth = ImGui.GetContentRegionAvail().X;
+        if (action == CleanupAction.Market)
+        {
+            var updateObstacle = app.WhyNotUpdatePrices;
+            var updateWidth = ImGui.GetFrameHeight() + (6 * app.Scale);
+            buttonWidth -= updateWidth + ImGui.GetStyle().ItemSpacing.X;
+            var start = ImGui.GetCursorPos();
+            ImGui.SetCursorPosX(start.X + buttonWidth + ImGui.GetStyle().ItemSpacing.X);
+            if (ui.Button("update", FontAwesomeIcon.Tags, string.Empty, color, updateObstacle is null, updateWidth))
+                app.UpdatePrices();
+            ui.Tooltip("Update the prices of everything your retainers already have for sale"
+                + (updateObstacle is null ? app.Config.PracticeMode ? ". Practice mode only shows what would change." : "." : $"\n\n{updateObstacle}"));
+            ImGui.SetCursorPos(start);
+        }
+
+        if (ui.Button("start", FontAwesomeIcon.Play, label, color, count > 0 && obstacle is null, buttonWidth, filled: count > 0 && obstacle is null))
         {
             // Practice is harmless, and discarding is the one thing that always deserves a second look.
             if (!app.Config.PracticeMode && (app.Config.ConfirmRuns || action == CleanupAction.Discard))
@@ -222,7 +237,7 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         ImGui.TableSetupColumn("Vendor", fixedWidth | ImGuiTableColumnFlags.PreferSortDescending, 74 * app.Scale, (uint)Column.Vendor);
         ImGui.TableSetupColumn("Market", fixedWidth | ImGuiTableColumnFlags.PreferSortDescending, 74 * app.Scale, (uint)Column.Market);
         ImGui.TableSetupColumn("", fixedWidth | ImGuiTableColumnFlags.NoSort, 66 * app.Scale, uint.MaxValue);
-        ImGui.TableHeadersRow();
+        this.DrawHeader(rows);
         Sort(rows);
 
         // Rows have a fixed height, so only the visible ones need to be drawn.
@@ -237,6 +252,30 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
 
         clipper.End();
         clipper.Destroy();
+    }
+
+    private void DrawHeader(List<Verdict> rows)
+    {
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        ImGui.TableNextColumn();
+        var actionable = rows.Where(v => v.Action != CleanupAction.Keep).ToList();
+        if (actionable.Count > 0)
+        {
+            var all = actionable.All(app.IsSelected);
+            using (ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(3, 1)))
+            {
+                if (ImGui.Checkbox("##all", ref all))
+                    app.SetSelected(actionable, all);
+            }
+
+            ui.Tooltip("Tick or untick everything shown below");
+        }
+
+        for (var column = 1; column < ImGui.TableGetColumnCount(); column++)
+        {
+            ImGui.TableNextColumn();
+            ImGui.TableHeader(ImGui.TableGetColumnName(column));
+        }
     }
 
     private static void Sort(List<Verdict> rows)
@@ -278,7 +317,7 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             CenterVertically(ImGui.GetFrameHeight());
             var selected = app.IsSelected(verdict);
             if (ImGui.Checkbox("##selected", ref selected))
-                app.SetSelected(verdict, selected);
+                app.SetSelected([verdict], selected);
             ui.Tooltip("Untick to leave this stack out of the next run");
         }
 

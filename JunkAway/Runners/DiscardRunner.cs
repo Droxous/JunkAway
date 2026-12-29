@@ -29,7 +29,7 @@ internal sealed class DiscardRunner : Runner
 
             if (this.Host.Revalidate(target) is not { } verdict)
             {
-                this.Skip(stack, "changed or protected since the run was planned");
+                this.Skip(stack, "changed, unticked or protected since the run was planned");
                 continue;
             }
 

@@ -3,13 +3,20 @@ using System.Text.Json;
 namespace JunkAway.Core;
 
 /// <summary>Prices for one quality of one item. Null means the source had no data.</summary>
-public sealed record QualityQuote(double? MinListing, double? AverageSale, double? RecentSale, double DailySales, double? DataCenterMinListing)
+/// <param name="Elsewhere">Typical price in the data center or region, for items that nobody trades on the home world.</param>
+public sealed record QualityQuote(
+    double? MinListing, double? AverageSale, double? RecentSale, double DailySales, double? DataCenterMinListing, double? Elsewhere = null)
 {
     public static readonly QualityQuote Empty = new(null, null, null, 0, null);
 }
 
 public sealed record MarketQuote(uint ItemId, QualityQuote Nq, QualityQuote Hq, DateTimeOffset? UploadedAt)
 {
+    /// <summary>False when the service could not say anything about the item, which is different from nobody trading it.</summary>
+    public bool IsKnown { get; init; } = true;
+
+    public static MarketQuote Unknown(uint itemId) => new(itemId, QualityQuote.Empty, QualityQuote.Empty, null) { IsKnown = false };
+
     public QualityQuote For(bool hq) => hq ? this.Hq : this.Nq;
 }
 
@@ -17,7 +24,7 @@ public sealed record PriceSuggestion(int UnitPrice, string Basis);
 
 public static class UniversalisParser
 {
-    /// <summary>Parses a response of the /aggregated endpoint. Items without any data are returned with empty quotes.</summary>
+    /// <summary>Parses a response of the /aggregated endpoint. Items the service failed to look up are left out.</summary>
     public static IReadOnlyList<MarketQuote> ParseAggregated(string json, uint worldId)
     {
         using var document = JsonDocument.Parse(json);
@@ -49,7 +56,11 @@ public static class UniversalisParser
             Number(quality, "averageSalePrice", "world", "price"),
             Number(quality, "recentPurchase", "world", "price"),
             Number(quality, "dailySaleVelocity", "world", "quantity") ?? 0,
-            Number(quality, "minListing", "dc", "price"));
+            Number(quality, "minListing", "dc", "price"),
+            Number(quality, "averageSalePrice", "dc", "price")
+                ?? Number(quality, "averageSalePrice", "region", "price")
+                ?? Number(quality, "minListing", "dc", "price")
+                ?? Number(quality, "minListing", "region", "price"));
     }
 
     private static double? Number(JsonElement element, params ReadOnlySpan<string> path)
@@ -92,22 +103,20 @@ public static class PriceAdvisor
             return null;
 
         var quality = quote.For(stack.IsHq);
-        var reference = quality.AverageSale ?? quality.RecentSale;
         var lowest = quality.MinListing;
 
         // Buyers of a normal quality item will happily take a cheaper high quality one.
         if (!stack.IsHq && quote.Hq.MinListing is { } hqLowest && (lowest is null || hqLowest < lowest))
             lowest = hqLowest;
 
-        return Decide(stack, lowest, reference, settings);
+        return Decide(stack, lowest, quality, settings);
     }
 
     /// <summary>Same as <see cref="Suggest"/>, but against the listings the game is showing right now.</summary>
     public static PriceSuggestion? SuggestLive(ItemStack stack, IEnumerable<LiveListing> listings, MarketQuote? quote, MarketSettings settings)
     {
-        var quality = quote?.For(stack.IsHq);
-        var reference = quality?.AverageSale ?? quality?.RecentSale;
-        var floor = Floor(reference, settings);
+        var quality = quote?.For(stack.IsHq) ?? QualityQuote.Empty;
+        var floor = Floor(quality, settings);
 
         var competing = listings
             .Where(l => !l.OnMannequin && l.UnitPrice > 0 && (!stack.IsHq || l.IsHq))
@@ -117,28 +126,38 @@ public static class PriceAdvisor
         // Skip past bait listings to the first serious competitor.
         var target = competing.FirstOrDefault(l => l.UnitPrice >= floor) ?? competing.FirstOrDefault();
         if (target is null)
-            return Decide(stack, null, reference, settings);
+            return Decide(stack, null, quality, settings);
 
         // Matching our own retainers avoids a price war with ourselves.
         if (target.IsOwn && target.UnitPrice >= floor)
             return Clamp(stack, target.UnitPrice, "matches your own listing");
 
-        return Decide(stack, target.UnitPrice, reference, settings);
+        return Decide(stack, target.UnitPrice, quality, settings);
     }
+
+    /// <summary>True when the item has been sold on the home world, so that its usual price there is known.</summary>
+    public static bool HasPastSales(ItemStack stack, MarketQuote quote) => HomePrice(quote.For(stack.IsHq)) is not null;
 
     /// <summary>Payout after tax.</summary>
     public static long Net(long unitPrice, int quantity, MarketSettings settings) =>
         unitPrice * quantity * (100 - Math.Clamp(settings.TaxPercent, 0, 100)) / 100;
 
-    private static double Floor(double? reference, MarketSettings settings) =>
-        reference is { } value ? value * settings.LowballPercent / 100d : 0;
+    private static double? HomePrice(QualityQuote quality) => quality.AverageSale ?? quality.RecentSale;
 
-    private static PriceSuggestion? Decide(ItemStack stack, double? lowest, double? reference, MarketSettings settings)
+    /// <summary>
+    /// Listings below this are considered bait. Only sales at home count here: prices elsewhere may rest on a single absurd
+    /// listing, which would make every honest one at home look like bait.
+    /// </summary>
+    private static double Floor(QualityQuote quality, MarketSettings settings) =>
+        HomePrice(quality) is { } value ? value * settings.LowballPercent / 100d : 0;
+
+    private static PriceSuggestion? Decide(ItemStack stack, double? lowest, QualityQuote quality, MarketSettings settings)
     {
+        var reference = HomePrice(quality) ?? quality.Elsewhere;
         if (lowest is null)
             return reference is null ? null : Clamp(stack, reference.Value, "average sale, nobody else is selling");
 
-        if (lowest < Floor(reference, settings))
+        if (lowest < Floor(quality, settings))
             return Clamp(stack, reference!.Value, "average sale, lowest listing looks like bait");
 
         var undercut = settings.UndercutMode switch

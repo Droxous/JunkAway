@@ -27,6 +27,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     private readonly ItemCatalog catalog = new();
     private readonly MarketService market = new();
+    private readonly AutoRetainer autoRetainer = new();
     private readonly InventoryReader reader;
     private readonly History history;
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
@@ -99,6 +100,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         Svc.ClientState.Logout -= this.OnLogout;
         Svc.ClientState.TerritoryChanged -= this.OnTerritoryChanged;
         this.EndRun("Plugin unloaded", isError: false, announce: false);
+        this.autoRetainer.Dispose();
         this.market.Dispose();
     }
 
@@ -111,16 +113,20 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public void RefreshPrices() => this.RequestPrices(force: true);
 
-    public bool IsSelected(Verdict verdict) => !this.deselected.Contains(KeyOf(verdict.Stack));
-
-    public void SetSelected(Verdict verdict, bool selected)
+    public void SetSelected(IEnumerable<Verdict> verdicts, bool selected)
     {
-        if (selected)
-            this.deselected.Remove(KeyOf(verdict.Stack));
-        else
-            this.deselected.Add(KeyOf(verdict.Stack));
+        foreach (var verdict in verdicts)
+        {
+            if (selected)
+                this.deselected.Remove(KeyOf(verdict.Stack));
+            else
+                this.deselected.Add(KeyOf(verdict.Stack));
+        }
+
         this.PlanListings();
     }
+
+    public bool IsSelected(Verdict verdict) => !this.deselected.Contains(KeyOf(verdict.Stack));
 
     public void SetRule(uint itemId, bool hq, RuleAction? action)
     {
@@ -159,6 +165,14 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             CleanupAction.Discard => new DiscardRunner(this, targets),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         });
+    }
+
+    public string? WhyNotUpdatePrices => this.runner is not null ? "Another run is in progress" : this.marketObstacle;
+
+    public void UpdatePrices()
+    {
+        if (this.IsReady && this.WhyNotUpdatePrices is null)
+            this.StartRun(new RepriceRunner(this));
     }
 
     public void StopRun() => this.EndRun("Stopped by you", isError: false);
@@ -219,6 +233,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         if (fresh is null || !planned.Stack.IsSameAs(fresh))
             return null;
 
+        // Unticking an item saves it even when the run has already started.
+        if (!this.IsSelected(planned))
+            return null;
+
         // Listings may take several bites out of one stack, everything else has to match what the player saw.
         if (planned.Action != CleanupAction.Market && fresh.Quantity != planned.Stack.Quantity)
             return null;
@@ -227,7 +245,31 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         return verdict.Action == planned.Action ? verdict : null;
     }
 
-    public List<ItemStack> ReadInventory() => this.reader.ReadAll(includeArmoury: false);
+    public List<ItemStack> ReadMovableItems()
+    {
+        var stacks = this.reader.ReadAll(includeArmoury: false);
+        var ignoredPages = this.Config.Organize.IgnoredPages;
+        if (ignoredPages.Count == 0)
+            return stacks;
+
+        // Pages are what the player sees. While that is unknown, nothing may move.
+        if (ItemOrder.Read(InventoryType.Inventory1) is not { } order)
+            return [];
+
+        var ignored = order.Where((_, position) => ignoredPages.Contains(position / Organizer.PageSize)).ToHashSet();
+        return stacks.Where(s => !ignored.Contains((s.Container, s.Slot))).ToList();
+    }
+
+    public ItemStack? ReadSlot(uint container, int slot) => this.reader.ReadSlot(container, slot);
+
+    public MarketQuote? GetQuote(uint itemId) => this.market.Get(itemId);
+
+    public bool HasQuotes(IEnumerable<uint> itemIds)
+    {
+        var wanted = itemIds.ToList();
+        this.market.Request(Svc.PlayerState.HomeWorld.RowId, wanted, force: false);
+        return !this.market.IsLoading && (this.market.Error is not null || wanted.All(id => this.market.Get(id) is not null));
+    }
 
     public int ApplyOrder()
     {
@@ -402,6 +444,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     private void StartRun(Runner newRunner)
     {
+        if (newRunner.UsesRetainers && !(newRunner.Practice && !newRunner.ActsInPractice))
+            this.autoRetainer.Pause();
         this.runner = newRunner;
         this.steps = newRunner.Execute().GetEnumerator();
         this.nextStep = DateTime.MinValue;
@@ -415,7 +459,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         try
         {
-            var practicing = this.runner is { HonorsPracticeMode: true, Practice: true };
+            var practicing = this.runner is { HonorsPracticeMode: true, Practice: true, ActsInPractice: false };
             if (GameUi.IsBusy && !practicing)
                 throw new RunAbortedException("Interrupted");
             if (this.Config.PracticeMode && this.runner is { HonorsPracticeMode: true, Practice: false })
@@ -471,12 +515,13 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         (ended as IDisposable)?.Dispose();
         this.steps = null;
         this.runner = null;
+        this.autoRetainer.Resume();
         this.history.Save();
         this.MarkDirty();
 
         if (announce && ended is not TidyRunner)
             Announce(this.Run!, message);
-        if (message is null && this.Config.OrganizeAfterCleanup && ended is { HonorsPracticeMode: true, Practice: false })
+        if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner))
             this.Organize(stowGear: false);
     }
 

@@ -39,7 +39,7 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
         this.DrawTable(entries);
     }
 
-    private static long Sum(List<HistoryEntry> entries, CleanupAction action) => entries.Where(e => e.Action == action).Sum(e => e.Gil);
+    private static long Sum(List<HistoryEntry> entries, CleanupAction action) => entries.Where(e => e.Action == action && !e.IsPriceChange).Sum(e => e.Gil);
 
     private void DrawTotal(string label, string value, Vector4 color)
     {
@@ -74,7 +74,7 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableSetupColumn("When", ImGuiTableColumnFlags.WidthFixed, 130 * app.Scale);
         ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("What happened", ImGuiTableColumnFlags.WidthFixed, 190 * app.Scale);
+        ImGui.TableSetupColumn("What happened", ImGuiTableColumnFlags.WidthFixed, 250 * app.Scale);
         ImGui.TableSetupColumn("Gil", ImGuiTableColumnFlags.WidthFixed, 110 * app.Scale);
         ImGui.TableHeadersRow();
 
@@ -100,6 +100,7 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
                 ImGui.TableNextColumn();
                 var action = entry.Action switch
                 {
+                    _ when entry.IsPriceChange => $"Price changed from {entry.OldPrice:N0}",
                     CleanupAction.Vendor => "Sold to vendor",
                     CleanupAction.Market => "Listed on market",
                     _ => "Discarded",

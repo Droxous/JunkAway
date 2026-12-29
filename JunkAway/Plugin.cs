@@ -16,6 +16,7 @@ public sealed class Plugin : IDalamudPlugin
         (Command, "Open or close JunkAway"),
         ($"{Command} sell", "Sell to the open vendor"),
         ($"{Command} list", "List on the market through the open retainer window"),
+        ($"{Command} reprice", "Update the prices of what your retainers have for sale"),
         ($"{Command} organize", "Organize bags and armoury chest"),
         ($"{Command} stop", "Stop whatever is running"),
         ($"{Command} settings", "Open the settings"),
@@ -88,6 +89,12 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "list":
                 this.StartFromCommand(CleanupAction.Market);
+                break;
+            case "reprice":
+                if (this.app.WhyNotUpdatePrices is { } obstacle)
+                    Svc.Chat.PrintError(obstacle, "JunkAway");
+                else
+                    this.app.UpdatePrices();
                 break;
             case "organize":
                 this.app.Organize(stowGear: false);

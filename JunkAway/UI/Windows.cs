@@ -45,6 +45,16 @@ internal sealed class MainWindow : Window
 /// <summary>Quick actions that sit on top of the vendor and retainer windows.</summary>
 internal sealed class OverlayWindow : Window
 {
+    /// <summary>Game windows the overlay sticks to, and what can be done there.</summary>
+    private static readonly (string Name, CleanupAction Action)[] Anchors =
+    [
+        ("Shop", CleanupAction.Vendor),
+        ("RetainerSellList", CleanupAction.Market),
+        ("RetainerList", CleanupAction.Market),
+        ("InventoryRetainer", CleanupAction.Vendor),
+        ("InventoryRetainerLarge", CleanupAction.Vendor),
+    ];
+
     private readonly App app;
     private readonly Widgets ui;
     private readonly Action openMain;
@@ -71,7 +81,7 @@ internal sealed class OverlayWindow : Window
         if (!this.app.Config.ShowOverlay || !this.app.IsReady)
             return false;
 
-        foreach (var (name, kind) in new[] { ("Shop", CleanupAction.Vendor), ("RetainerSellList", CleanupAction.Market), ("RetainerList", CleanupAction.Market) })
+        foreach (var (name, kind) in Anchors)
         {
             var addon = GameUi.Get(name);
             if (addon == null)
@@ -121,6 +131,14 @@ internal sealed class OverlayWindow : Window
 
         if (this.app.Config is { ConfirmRuns: true, PracticeMode: false })
             this.ui.Tooltip("Opens JunkAway so you can review the list first");
+        if (isMarket)
+        {
+            ImGui.SameLine();
+            if (this.ui.Button("update", FontAwesomeIcon.Tags, "Update prices", Theme.Market, this.app.WhyNotUpdatePrices is null))
+                this.app.UpdatePrices();
+            this.ui.Tooltip("Adjusts everything that is already for sale to the current market");
+        }
+
         ImGui.SameLine();
         if (this.ui.IconButton("open", FontAwesomeIcon.List, "Review the list"))
             this.openMain();

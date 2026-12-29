@@ -193,6 +193,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
         ui.SectionTitle("Listings");
         this.Toggle("Check current listings in the game before confirming a price", this.Config.VerifyLivePrices, v => this.Config.VerifyLivePrices = v, "Takes a few seconds per item, but reacts to what other sellers did in the meantime.");
         this.Number("Largest stack per listing", market.ListingStackSize, 1, MarketPlanner.MaxStack, v => market.ListingStackSize = v);
+        this.Number("Largest price drop when updating listings", market.MaxPriceDropPercent, 0, 100, v => market.MaxPriceDropPercent = v, "%", "Listings that would have to drop further keep their price, in case the market is being manipulated.", 5);
         this.Number("Listings per item and run", market.MaxListingsPerItem, 1, 20, v => market.MaxListingsPerItem = v);
         ImGui.Dummy(ui.S(0, 4));
         Widgets.Wrapped("Prices come from Universalis for your home world, the only place where your retainers can sell. Only item numbers and the world are sent.", Theme.Faint);

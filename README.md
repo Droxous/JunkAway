@@ -17,6 +17,7 @@ An all-in-one inventory plugin for Final Fantasy XIV and [Dalamud](https://githu
 | --- | --- |
 | Sell to vendor | At any open shop, or through an open retainer inventory |
 | List on market | At a summoning bell. Goes through your retainers until their slots are full, or uses the one you have open |
+| Update prices | At a summoning bell. Compares what your retainers already have for sale with current listings and adjusts it. Prices that would have to drop by more than half stay as they are |
 | Discard | Anywhere. Automatic only for items nobody buys, and only for the types you switch on |
 
 **Locks & rules.** Lock items so they are never sold, listed or discarded, or always send an item to the vendor, the market or the trash. Works from the window and from the right-click menu in your inventory. JunkAway also suggests items that are worth locking.
@@ -44,7 +45,7 @@ Unless you make a rule for the item:
 
 Every item is checked again right before anything happens to it. A listing is only confirmed when the game shows exactly the intended price and quantity, and a discard only when the game asks the expected question.
 
-**Practice mode** is on after installing. Runs then only show what they would do. Organizing works either way.
+**Practice mode** is on after installing. Runs then only show what they would do. Updating prices still opens the retainer windows to compare, but cancels every change. Organizing works either way.
 
 ## Installing
 
@@ -72,16 +73,17 @@ To publish a release, push a tag such as `v1.0.0`. Raise `Version` in `JunkAway/
 | `/junkaway` or `/ja` | Open or close the window |
 | `/junkaway sell` | Sell to the open vendor |
 | `/junkaway list` | List on the market at an open summoning bell |
+| `/junkaway reprice` | Update the prices of what your retainers have for sale |
 | `/junkaway organize` | Organize bags and armoury chest |
 | `/junkaway stop` | Stop whatever is running |
 | `/junkaway settings` | Open the settings |
 
-`sell` and `list` start right away, without asking first.
+`sell`, `list` and `reprice` start right away, without asking first.
 
 ## Good to know
 
 - Square Enix does not allow third-party tools. Like every Dalamud plugin, you use this at your own risk.
-- Do not let another plugin operate retainers or vendors at the same time.
+- JunkAway pauses AutoRetainer while it works with retainers. Do not let other plugins operate retainers or vendors at the same time.
 - Prices come from [Universalis](https://universalis.app), which relies on players uploading them. Only item numbers and your home world are sent. Before confirming a price, JunkAway looks at the current listings in the game.
 - Organizing changes the order in which the game displays items, so it can be undone. Combining stacks and stowing gear really move items and cannot.
 - A game patch can break the plugin until it is updated.

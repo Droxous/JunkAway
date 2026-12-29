@@ -84,10 +84,10 @@ internal sealed class MarketService : IDisposable
                 var quotes = (json is null ? [] : UniversalisParser.ParseAggregated(json, worldId)).ToDictionary(q => q.ItemId);
                 cancellation.Token.ThrowIfCancellationRequested();
 
-                // Items the service knows nothing about still count as checked.
+                // Items the service cannot look up must not be mistaken for items without any demand.
                 var now = DateTimeOffset.UtcNow;
                 foreach (var id in batch)
-                    this.cache[id] = (quotes.GetValueOrDefault(id) ?? new MarketQuote(id, QualityQuote.Empty, QualityQuote.Empty, null), now);
+                    this.cache[id] = (quotes.GetValueOrDefault(id) ?? MarketQuote.Unknown(id), now);
                 Interlocked.Increment(ref this.version);
             }
         }
@@ -114,8 +114,8 @@ internal sealed class MarketService : IDisposable
         {
             using var response = await this.http.GetAsync(path, token).ConfigureAwait(false);
 
-            // Returned when none of the requested items has ever been seen on the market.
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            // Returned when the service knows none of the requested items, for example right after a game patch.
+            if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
                 return null;
 
             var temporary = response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500;

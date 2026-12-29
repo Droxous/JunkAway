@@ -63,6 +63,33 @@ internal static unsafe class GameUi
         return addon->FireCallback(4, values, true);
     }
 
+    /// <summary>Opens the context menu of a row in the retainer's sales window.</summary>
+    public static bool OpenSalesListMenu(int index) => Send("RetainerSellList", 0, index, 1);
+
+    /// <summary>Picks "Adjust Price" from the open context menu, if it is there.</summary>
+    public static bool SelectAdjustPrice()
+    {
+        const uint adjustPriceText = 959;
+        const int firstName = 8;
+
+        var addon = Get("ContextMenu");
+        if (addon == null || addon->AtkValuesCount <= firstName)
+            return false;
+
+        var wanted = Svc.Data.GetExcelSheet<Addon>().GetRow(adjustPriceText).Text.ExtractText().Trim();
+        var count = Math.Min(addon->AtkValues[0].UInt, addon->AtkValuesCount - (uint)firstName);
+        for (var i = 0; i < count; i++)
+        {
+            var value = addon->AtkValues[firstName + i];
+            if (value.Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString) || value.String.Value == null)
+                continue;
+            if (string.Equals(value.String.ExtractText().Trim(), wanted, StringComparison.OrdinalIgnoreCase))
+                return Send("ContextMenu", 0, i, 0, 0, 0);
+        }
+
+        return false;
+    }
+
     public static bool AdvanceDialogue()
     {
         var addon = Get("Talk");

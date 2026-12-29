@@ -1,6 +1,7 @@
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
+using JunkAway.Core;
 
 namespace JunkAway.Game;
 
@@ -111,6 +112,19 @@ internal static unsafe class GameActions
             return used;
         }
     }
+
+    /// <summary>Market slots of the open retainer, in the order in which its sales window shows them.</summary>
+    public static List<int> ReadSalesList()
+    {
+        var agent = AgentRetainer.Instance();
+        var result = new List<int>();
+        for (var i = 0; i < Math.Clamp(agent->SellListEntryCount, 0, RetainerMarketSlots); i++)
+            result.Add(agent->SellListEntries[i].InventorySlot);
+        return result;
+    }
+
+    public static int RetainerMarketPrice(int slot) =>
+        (int)Math.Min(InventoryManager.Instance()->GetRetainerMarketPrice((short)slot), PriceAdvisor.MaxUnitPrice);
 
     public static List<(uint Index, string Name, int Listings)> ReadRetainers()
     {

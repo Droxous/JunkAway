@@ -50,7 +50,7 @@ internal interface IApp
 
     bool IsSelected(Verdict verdict);
 
-    void SetSelected(Verdict verdict, bool selected);
+    void SetSelected(IEnumerable<Verdict> verdicts, bool selected);
 
     void SetRule(uint itemId, bool hq, RuleAction? action);
 
@@ -58,6 +58,12 @@ internal interface IApp
     string? WhyNot(CleanupAction action);
 
     void Start(CleanupAction action);
+
+    /// <summary>Why prices of existing listings cannot be updated at the moment, or null when they can.</summary>
+    string? WhyNotUpdatePrices { get; }
+
+    /// <summary>Adjusts everything the retainers already have for sale to the current market.</summary>
+    void UpdatePrices();
 
     void StopRun();
 

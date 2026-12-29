@@ -66,8 +66,44 @@ public static class ListingGuard
         if (livePrice < planned.UnitPrice / 2)
             return $"price dropped from {planned.UnitPrice:N0} to {livePrice:N0}";
 
-        return PriceAdvisor.Net(livePrice, planned.Quantity, settings) <= planned.Stack.VendorUnitPrice * planned.Quantity
-            ? "a vendor would pay more"
-            : null;
+        var payout = PriceAdvisor.Net(livePrice, planned.Quantity, settings);
+        if (payout <= planned.Stack.VendorUnitPrice * planned.Quantity)
+            return "a vendor would pay more";
+        return payout < settings.MinimumProfit ? $"it would only bring {payout:N0} gil by now" : null;
+    }
+}
+
+/// <param name="NewPrice">Null when the listing should stay as it is.</param>
+public sealed record RepriceDecision(int? NewPrice, string Reason);
+
+/// <summary>Decides whether something that is already for sale needs a different price.</summary>
+public static class Repricer
+{
+    public static RepriceDecision Decide(
+        ItemStack stack, int currentPrice, IEnumerable<LiveListing> live, MarketQuote? quote, ItemRule? rule, MarketSettings settings)
+    {
+        if (rule?.Action == RuleAction.Lock)
+            return new RepriceDecision(null, "locked");
+
+        // Without knowing what an item normally goes for, bait listings cannot be told from real ones.
+        if (quote is null || !PriceAdvisor.HasPastSales(stack, quote))
+            return new RepriceDecision(null, "no past sales to compare with");
+
+        // The listing itself should be among them, so an empty board means that something went wrong.
+        var listings = live.ToList();
+        if (listings.Count == 0)
+            return new RepriceDecision(null, "the market board shows no listings");
+
+        if (PriceAdvisor.SuggestLive(stack, listings, quote, settings) is not { } suggestion)
+            return new RepriceDecision(null, "no price available");
+
+        var price = Math.Max(suggestion.UnitPrice, rule?.MinUnitPrice ?? 0);
+        if (price == currentPrice)
+            return new RepriceDecision(null, "already well priced");
+        if (price < currentPrice && price < currentPrice * (100L - Math.Clamp(settings.MaxPriceDropPercent, 0, 100)) / 100)
+            return new RepriceDecision(null, $"dropped too far, from {currentPrice:N0} to {price:N0}");
+        if (PriceAdvisor.Net(price, stack.Quantity, settings) <= stack.VendorUnitPrice * stack.Quantity)
+            return new RepriceDecision(null, "a vendor would pay more");
+        return new RepriceDecision(price, suggestion.Basis);
     }
 }
