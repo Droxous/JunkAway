@@ -1,0 +1,58 @@
+using System.IO;
+using System.Text.Json;
+using JunkAway.Core;
+
+namespace JunkAway.Services;
+
+public sealed record HistoryEntry(DateTime Time, CleanupAction Action, uint ItemId, string Name, uint IconId, bool IsHq, int Quantity, long Gil, bool Practice);
+
+/// <summary>Remembers what has been sold, listed and discarded.</summary>
+internal sealed class History
+{
+    private const int MaxEntries = 1000;
+
+    private readonly string path;
+    private readonly List<HistoryEntry> entries = [];
+
+    public History(string path)
+    {
+        this.path = path;
+        try
+        {
+            if (File.Exists(path))
+                this.entries = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(path)) ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Svc.Log.Warning(ex, "Could not read the history, starting a new one");
+        }
+    }
+
+    /// <summary>Newest last.</summary>
+    public IReadOnlyList<HistoryEntry> Entries => this.entries;
+
+    public void Add(HistoryEntry entry)
+    {
+        this.entries.Add(entry);
+        if (this.entries.Count > MaxEntries)
+            this.entries.RemoveRange(0, this.entries.Count - MaxEntries);
+    }
+
+    public void Clear()
+    {
+        this.entries.Clear();
+        this.Save();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            File.WriteAllText(this.path, JsonSerializer.Serialize(this.entries));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Svc.Log.Warning(ex, "Could not save the history");
+        }
+    }
+}

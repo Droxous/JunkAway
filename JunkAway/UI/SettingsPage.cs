@@ -1,0 +1,222 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility.Raii;
+using JunkAway.Core;
+
+namespace JunkAway.UI;
+
+internal sealed class SettingsPage(IApp app, Widgets ui)
+{
+    private static readonly ItemKind[] ConfigurableKinds = Enum.GetValues<ItemKind>()
+        .Except([ItemKind.SoulCrystal, ItemKind.Crystal, ItemKind.Currency])
+        .ToArray();
+
+    private Configuration Config => app.Config;
+
+    private CleanupSettings Cleanup => app.Config.Cleanup;
+
+    public void Draw()
+    {
+        using var tabs = ImRaii.TabBar("settings");
+        if (!tabs)
+            return;
+
+        this.DrawTab("Protection", this.DrawProtection);
+        this.DrawTab("What to sell", this.DrawPolicies);
+        this.DrawTab("Market prices", this.DrawMarket);
+        this.DrawTab("Behavior", this.DrawBehavior);
+    }
+
+    private void DrawTab(string name, Action draw)
+    {
+        using var tab = ImRaii.TabItem(name);
+        if (!tab)
+            return;
+
+        using var content = ImRaii.Child(name, Vector2.Zero);
+        if (content)
+            draw();
+    }
+
+    private void Toggle(string label, bool value, Action<bool> set, string? help = null) =>
+        ui.Toggle(label, value, changed =>
+        {
+            set(changed);
+            app.ConfigChanged();
+        }, help);
+
+    private void Number(string label, int value, int min, int max, Action<int> set, string unit = "", string? help = null, int step = 1) =>
+        ui.Number(label, value, min, max, changed =>
+        {
+            set(changed);
+            app.ConfigChanged();
+        }, unit, help, step);
+
+    private void DrawProtection()
+    {
+        ui.SectionTitle("Always protected", "Equipped gear, gear set items, soul crystals, crystals, currency and everything you have locked. No rule can override this.");
+        this.Toggle(
+            "Protect both qualities of gear set items",
+            this.Cleanup.ProtectGearsetAnyQuality,
+            v => this.Cleanup.ProtectGearsetAnyQuality = v,
+            "When off, a normal quality copy may be sold while the high quality one is in a gear set.");
+
+        ui.SectionTitle("Kept unless you make a rule", "These stop automatic decisions. An explicit rule for an item still wins.");
+        this.Toggle("Gear that is an upgrade for one of your gear sets", this.Cleanup.KeepUpgrades, v => this.Cleanup.KeepUpgrades = v);
+        this.Toggle("Gear with materia attached", this.Cleanup.KeepMelded, v => this.Cleanup.KeepMelded = v);
+        this.Toggle("Fully spiritbound gear", this.Cleanup.KeepSpiritbound, v => this.Cleanup.KeepSpiritbound = v, "Extract the materia before you sell it.");
+        this.Toggle("Glamoured, dyed or crested gear", this.Cleanup.KeepPersonalized, v => this.Cleanup.KeepPersonalized = v);
+        this.Toggle("Minions, mounts, rolls and cards you have not learned", this.Cleanup.KeepUnlearned, v => this.Cleanup.KeepUnlearned = v);
+        this.Toggle("Items that fit into the armoire", this.Cleanup.KeepArmoire, v => this.Cleanup.KeepArmoire = v);
+        this.Toggle("Unique and untradable items", this.Cleanup.KeepUniqueUntradable, v => this.Cleanup.KeepUniqueUntradable = v);
+        this.Toggle("Tokens that exchange vendors accept", this.Cleanup.KeepExchangeCurrency, v => this.Cleanup.KeepExchangeCurrency = v);
+        this.Toggle("Collectables", this.Cleanup.KeepCollectables, v => this.Cleanup.KeepCollectables = v);
+
+        ImGui.Dummy(ui.S(0, 2));
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text("Items of this rarity or better");
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(160 * app.Scale);
+        (int Rarity, string Name)[] rarities = [(2, "Green"), (3, "Blue"), (4, "Relic"), (0, "Do not check")];
+        using (var combo = ImRaii.Combo("##rarity", rarities.FirstOrDefault(r => r.Rarity == this.Cleanup.KeepRarity, rarities[1]).Name))
+        {
+            if (combo)
+            {
+                foreach (var (rarity, name) in rarities)
+                {
+                    if (!ImGui.Selectable(name, rarity == this.Cleanup.KeepRarity))
+                        continue;
+                    this.Cleanup.KeepRarity = rarity;
+                    app.ConfigChanged();
+                }
+            }
+        }
+
+        this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Set to 0 to ignore item level.", step: 5);
+    }
+
+    private void DrawPolicies()
+    {
+        ui.SectionTitle("By type of item", "What may happen automatically to items without a rule of their own. Protected items stay out of it either way.");
+        this.Toggle("Include the armoury chest", this.Cleanup.IncludeArmoury, v => this.Cleanup.IncludeArmoury = v);
+        ImGui.Dummy(ui.S(0, 2));
+
+        using var table = ImRaii.Table("kinds", 4, ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.PadOuterX, new Vector2(560 * app.Scale, 0));
+        if (!table)
+            return;
+
+        ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Vendor", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
+        ImGui.TableSetupColumn("Market", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
+        ImGui.TableSetupColumn("Discard", ImGuiTableColumnFlags.WidthFixed, 80 * app.Scale);
+        ImGui.TableHeadersRow();
+
+        foreach (var kind in ConfigurableKinds)
+        {
+            using var id = ImRaii.PushId((int)kind);
+            var policy = this.Cleanup.PolicyFor(kind);
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.AlignTextToFramePadding();
+            ImGui.Text(kind.Label());
+            this.PolicyCell("vendor", policy.Vendor, v => policy.Vendor = v, Theme.Vendor, "Sell to a vendor when that is the best offer");
+            this.PolicyCell("market", policy.Market, v => policy.Market = v, Theme.Market, "List on the market when it is worth it");
+            this.PolicyCell("discard", policy.Discard, v => policy.Discard = v, Theme.Discard, "Throw away, but only if neither vendors nor players can buy it");
+        }
+    }
+
+    private void PolicyCell(string id, bool value, Action<bool> set, Vector4 color, string help)
+    {
+        ImGui.TableNextColumn();
+        using var check = ImRaii.PushColor(ImGuiCol.CheckMark, color);
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.FramePadding, ui.S(4, 4));
+        if (ImGui.Checkbox($"##{id}", ref value))
+        {
+            set(value);
+            app.ConfigChanged();
+        }
+
+        ui.Tooltip(help);
+    }
+
+    private void DrawMarket()
+    {
+        var market = this.Cleanup.Market;
+        ui.SectionTitle("When is listing worth it?");
+        this.Number("Smallest payout per listing", market.MinimumProfit, 0, PriceAdvisor.MaxUnitPrice, v => market.MinimumProfit = v, "gil", "Keeps your retainer slots free for things that matter.", 500);
+        this.Number("Never vendor items worth this much on the market", this.Cleanup.VendorGuard, 0, PriceAdvisor.MaxUnitPrice, v => this.Cleanup.VendorGuard = v, "gil", step: 1000);
+        this.Number("Ignore prices older than", market.MaxDataAgeHours, 1, 24 * 30, v => market.MaxDataAgeHours = v, "hours");
+
+        var sales = market.MinimumDailySales;
+        ImGui.SetNextItemWidth(130 * app.Scale);
+        if (ImGui.InputFloat("##sales", ref sales, 0.1f, 1f, "%.1f"))
+        {
+            market.MinimumDailySales = Math.Clamp(sales, 0, 10_000);
+            app.ConfigChanged();
+        }
+
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text("At least this many sales per day");
+
+        var advantage = market.VendorAdvantage;
+        ImGui.SetNextItemWidth(130 * app.Scale);
+        if (ImGui.InputFloat("##advantage", ref advantage, 0.1f, 1f, "%.1f"))
+        {
+            market.VendorAdvantage = Math.Clamp(advantage, 1, 100);
+            app.ConfigChanged();
+        }
+
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text("At least this many times the vendor price");
+
+        ui.SectionTitle("Asking price");
+        ui.EnumCombo("##mode", market.UndercutMode, mode => mode switch
+        {
+            UndercutMode.Gil => "Undercut by a fixed amount",
+            UndercutMode.Percent => "Undercut by a percentage",
+            _ => "Match the lowest listing",
+        }, mode =>
+        {
+            market.UndercutMode = mode;
+            app.ConfigChanged();
+        }, 240 * app.Scale);
+        if (market.UndercutMode == UndercutMode.Gil)
+            this.Number("Undercut by", market.UndercutGil, 0, 1_000_000, v => market.UndercutGil = v, "gil");
+        if (market.UndercutMode == UndercutMode.Percent)
+            this.Number("Undercut by", (int)market.UndercutPercent, 0, 50, v => market.UndercutPercent = v, "%");
+        this.Number("Ignore listings below this share of the average sale", market.LowballPercent, 0, 100, v => market.LowballPercent = v, "%", "Someone selling far below value should not drag your price down.", 5);
+        this.Number("Never ask for more than this share of the average sale", market.CeilingPercent, 100, 10_000, v => market.CeilingPercent = v, "%", step: 10);
+        this.Number("Market tax", market.TaxPercent, 0, 10, v => market.TaxPercent = v, "%");
+
+        ui.SectionTitle("Listings");
+        this.Toggle("Check current listings in the game before confirming a price", this.Config.VerifyLivePrices, v => this.Config.VerifyLivePrices = v, "Takes a few seconds per item, but reacts to what other sellers did in the meantime.");
+        this.Number("Largest stack per listing", market.ListingStackSize, 1, MarketPlanner.MaxStack, v => market.ListingStackSize = v);
+        this.Number("Listings per item and run", market.MaxListingsPerItem, 1, 20, v => market.MaxListingsPerItem = v);
+        ImGui.Dummy(ui.S(0, 4));
+        Widgets.Wrapped("Prices come from Universalis for your home world, the only place where your retainers can sell. Only item numbers and the world are sent.", Theme.Faint);
+    }
+
+    private void DrawBehavior()
+    {
+        ui.SectionTitle("Runs");
+        this.Toggle("Ask before selling and listing", this.Config.ConfirmRuns, v => this.Config.ConfirmRuns = v, "Discarding always asks.");
+        this.Number("Pause between items", this.Config.ActionDelay, Configuration.MinimumActionDelay, 5000, v => this.Config.ActionDelay = v, "ms", "A little random variation is added on top.", 50);
+        this.Toggle("Show buttons next to vendor and retainer windows", this.Config.ShowOverlay, v => this.Config.ShowOverlay = v);
+
+        ui.SectionTitle("Automation");
+        this.Toggle("Sell junk as soon as a vendor window opens", this.Config.SellWhenVendorOpens, v => this.Config.SellWhenVendorOpens = v, "Skips the confirmation. Has no effect in practice mode.");
+        this.Toggle("Organize after every clean-up run", this.Config.OrganizeAfterCleanup, v => this.Config.OrganizeAfterCleanup = v);
+        this.Toggle("Organize when changing zones", this.Config.OrganizeOnZoneChange, v => this.Config.OrganizeOnZoneChange = v);
+        this.Toggle("Combine partial stacks when organizing", this.Config.MergeStacksBeforeOrganizing, v => this.Config.MergeStacksBeforeOrganizing = v);
+
+        ui.SectionTitle("Commands");
+        foreach (var (command, description) in Plugin.CommandHelp)
+        {
+            ImGui.Text(command);
+            ImGui.SameLine(170 * app.Scale);
+            Widgets.Text(description, Theme.Muted);
+        }
+    }
+}

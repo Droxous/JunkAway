@@ -1,0 +1,84 @@
+using JunkAway.Core;
+using JunkAway.Game;
+
+namespace JunkAway.Runners;
+
+/// <summary>Sells items to whichever vendor or retainer is open.</summary>
+internal sealed class VendorRunner : Runner
+{
+    private readonly IReadOnlyList<Verdict> targets;
+
+    public VendorRunner(IRunnerHost host, IReadOnlyList<Verdict> targets)
+        : base(host, "Selling to vendor")
+    {
+        this.targets = targets;
+        this.Total = targets.Count;
+    }
+
+    public override IEnumerable<float> Execute()
+    {
+        foreach (var target in this.targets)
+        {
+            var stack = target.Stack;
+            this.Status = stack.Def.Name;
+
+            foreach (var wait in WaitFor(() => !GameActions.IsVendorBusy, 5))
+                yield return wait;
+
+            if (this.Host.Revalidate(target) is not { } verdict)
+            {
+                this.Skip(stack, "changed or protected since the run was planned");
+                continue;
+            }
+
+            stack = verdict.Stack;
+            if (this.Practice)
+            {
+                this.Succeed(stack, CleanupAction.Vendor, stack.Quantity, verdict.VendorTotal);
+                yield return this.Pause;
+                continue;
+            }
+
+            if (GameActions.VendorSource == VendorSource.None)
+                throw new RunAbortedException("The vendor window was closed");
+            if (GameUi.IsOpen("SelectYesno"))
+                throw new RunAbortedException("Another prompt is waiting for your answer");
+
+            var gilBefore = GameActions.Gil;
+            var fromRetainer = GameActions.VendorSource == VendorSource.Retainer;
+            GameActions.SellToVendor(stack.Container, stack.Slot);
+
+            foreach (var wait in WaitFor(() => SlotChanged(stack) || GameUi.IsOpen("SelectYesno"), 4))
+                yield return wait;
+
+            // The game double-checks sales of rare or melded items. Those only get here through an explicit rule.
+            if (!SlotChanged(stack) && GameActions.IsVendorAskingForConfirmation)
+            {
+                GameUi.ConfirmPrompt();
+                foreach (var wait in WaitFor(() => SlotChanged(stack), 4))
+                    yield return wait;
+            }
+
+            if (!SlotChanged(stack))
+            {
+                GameUi.DeclinePrompt();
+                this.Fail(stack, "the vendor did not take it");
+                yield return this.Pause;
+                continue;
+            }
+
+            // Retainers keep the money themselves, so only shop sales show up in the player's purse.
+            var earned = verdict.VendorTotal;
+            if (!fromRetainer)
+            {
+                foreach (var wait in WaitFor(() => GameActions.Gil > gilBefore, 1))
+                    yield return wait;
+                if (GameActions.Gil > gilBefore)
+                    earned = GameActions.Gil - gilBefore;
+            }
+
+            this.Succeed(stack, CleanupAction.Vendor, stack.Quantity, earned);
+            yield return this.Pause;
+        }
+    }
+}
