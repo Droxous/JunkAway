@@ -27,10 +27,10 @@ public static class GearUse
 
     /// <summary>
     /// Finds a job that nobody made a gear set for yet and that has nothing as good. Gear from far below its level doesn't count, or the bags
-    /// would fill up with it.
+    /// would fill up with it. Weapons and tools do count, as without one the job could not be used at all.
     /// </summary>
     public static JobInfo? FindWithoutGearset(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) =>
-        FindUse(def, context, job => def.EquipLevel > job.Level - RecentLevels && hasLevel(job) && context.Gearsets.All(g => g.JobId != job.Id));
+        FindUse(def, context, job => (def.Slot == GearSlot.MainHand || def.EquipLevel > job.Level - RecentLevels) && hasLevel(job) && context.Gearsets.All(g => g.JobId != job.Id));
 
     private static JobInfo? FindUse(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) => def.Slot is not { } slot
         ? null

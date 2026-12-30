@@ -25,6 +25,9 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(0.4);
     private static readonly TimeSpan IdleScanInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Longer than a sale takes, but not so long that something stays for good because another plugin forgot about it.</summary>
+    private static readonly TimeSpan WantedTime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan StorageInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AutoSellPatience = TimeSpan.FromSeconds(20);
 
@@ -51,6 +54,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     /// <summary>True while the run is a sale that another plugin asked for.</summary>
     private bool isForPlugin;
+    private HashSet<uint> wantedItems = [];
+    private DateTime wantedUntil;
 
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
     private readonly Dictionary<InventoryType, (uint, int)[]> previousOrder = [];
@@ -349,6 +354,19 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         return (answer, this.Explain(answer, obstacle));
     }
 
+    /// <summary>Keeps what another plugin still needs, until it names something else or has not asked for a while.</summary>
+    public void KeepForPlugin(IEnumerable<uint> itemIds)
+    {
+        var isOver = DateTime.UtcNow >= this.wantedUntil;
+        var items = itemIds.ToHashSet();
+        this.wantedUntil = DateTime.UtcNow + WantedTime;
+        if (!isOver && items.SetEquals(this.wantedItems))
+            return;
+
+        this.wantedItems = items;
+        this.MarkDirty();
+    }
+
     /// <summary>What a sale would do if a shop was open. Whoever asks can save the way there.</summary>
     public (SellAnswer Answer, int Stacks, string Message) PreviewSale()
     {
@@ -371,7 +389,9 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private string Explain(SellAnswer answer, Obstacle? obstacle) => answer switch
     {
         SellAnswer.Started => "Started",
-        SellAnswer.NothingToSell => "Nothing to do",
+        SellAnswer.NothingToSell => this.TargetsOf(CleanupAction.Deliver).Count is > 0 and var pieces
+            ? $"Nothing to sell, but {pieces:N0} pieces of gear are waiting for your Grand Company"
+            : "Nothing to do",
         SellAnswer.Busy => AnotherRun.Detail,
         SellAnswer.NotReady => this.market.Error is { } error ? $"There are no prices: {error}" : "Prices are still loading",
         SellAnswer.NotPossible => obstacle?.Detail ?? "Not possible right now",
@@ -615,6 +635,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         CanDeliver = GrandCompany.CanDeliver,
         QuestItems = this.questItems.Read(),
+        WantedItems = DateTime.UtcNow < this.wantedUntil ? this.wantedItems : [],
         DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
         DesynthValue = def => this.yields.Estimate(def, this.MaterialValue),
     };

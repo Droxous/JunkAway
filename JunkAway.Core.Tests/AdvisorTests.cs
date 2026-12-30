@@ -5,6 +5,37 @@ namespace JunkAway.Core.Tests;
 public class AdvisorTests
 {
     [Fact]
+    public void What_another_plugin_needs_stays()
+    {
+        var context = Context() with { WantedItems = new HashSet<uint> { 100 } };
+        Assert.Contains(Advisor.Evaluate(Gear(), Quote(min: 2), new CleanupSettings(), context).Protections, p => p.Kind == ProtectionKind.Wanted);
+
+        var settings = new CleanupSettings();
+        settings.Rules.Set(100, false, RuleAction.Vendor);
+        Assert.Equal(CleanupAction.Vendor, Advisor.Evaluate(Gear(), Quote(min: 2), settings, context).Action);
+    }
+
+    [Theory]
+    [InlineData(100, 91, true)]
+    [InlineData(100, 90, false)]
+    [InlineData(600, 551, true)]
+    [InlineData(600, 550, false)]
+    public void Less_is_kept_at_low_item_levels(int best, int itemLevel, bool stays)
+    {
+        var stack = Gear(itemLevel: itemLevel);
+        var set = Gearset(24, best, (GearSlot.Head, best));
+        Assert.Equal(stays, Advisor.Evaluate(stack, Quote(min: 2), new CleanupSettings(), Context(set)).Protections.Any(p => p.Kind == ProtectionKind.ItemLevel));
+    }
+
+    [Fact]
+    public void The_weapon_of_a_job_without_a_gear_set_stays()
+    {
+        // Far below the level of the job, which only matters for what it can do without.
+        Assert.Contains(Advisor.Evaluate(Gear(slot: GearSlot.MainHand, jobs: "WAR"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(Advisor.Evaluate(Gear(jobs: "WAR"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
     public void Items_that_a_quest_asks_for_stay()
     {
         var settings = new CleanupSettings();
