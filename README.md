@@ -87,6 +87,8 @@ New versions publish themselves: raise `Version` in `JunkAway/JunkAway.csproj`, 
 | `/junkaway stop` | Stop whatever is running |
 | `/junkaway settings` | Open the settings |
 
+Commands that sell, list, hand in or desynthesize ask first, under the same conditions as the buttons.
+
 `sell`, `list`, `reprice`, `deliver`, `desynth` and `store` start right away, without asking first.
 
 ## Good to know

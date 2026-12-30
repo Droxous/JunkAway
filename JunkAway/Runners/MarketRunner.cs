@@ -37,7 +37,7 @@ internal sealed class MarketRunner : RetainerRunner
             yield return wait;
 
         if (this.queue.Count > 0)
-            this.Status = $"No free market slots left for {this.queue.Count} listings";
+            this.Outcome = $"No free market slots left for {this.queue.Count} {(this.queue.Count == 1 ? "listing" : "listings")}";
     }
 
     private long NetOf(int unitPrice, int quantity) => PriceAdvisor.Net(unitPrice, quantity, this.Host.Config.Cleanup.Market);

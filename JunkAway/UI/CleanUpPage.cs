@@ -141,10 +141,10 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         ui.Tooltip(isDelivery ? "Hand gear in to your Grand Company for seals" : "Break gear down for materials");
     }
 
-    private void Begin(CleanupAction action)
+    /// <summary>Starts a run, or asks first where that is due.</summary>
+    public void Begin(CleanupAction action)
     {
-        // Practice is harmless. What cannot be bought back always deserves a second look.
-        if (!app.Config.PracticeMode && (app.Config.ConfirmRuns || action is not (CleanupAction.Vendor or CleanupAction.Market)))
+        if (app.Config.AsksBefore(action))
             this.confirming = action;
         else
             app.Start(action);
@@ -274,10 +274,18 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
                     summary += $", {run.Seals:N0} seals";
                 Widgets.Text(summary, Theme.Text);
                 ImGui.SameLine();
-                Widgets.Text(run.IsRunning || run.IsError ? run.Status : "Finished", Theme.Muted);
 
+                // Long messages end before the button and are complete in the tooltip.
                 var buttonLabel = run.IsRunning ? "Stop" : "Dismiss";
                 var buttonWidth = 100 * app.Scale;
+                var origin = ImGui.GetCursorScreenPos();
+                var room = ImGui.GetContentRegionAvail().X - buttonWidth - (12 * app.Scale);
+                ImGui.PushClipRect(origin, origin + new Vector2(Math.Max(0, room), ImGui.GetFrameHeight()), true);
+                Widgets.Text(run.Status, Theme.Muted);
+                ImGui.PopClipRect();
+                if (ImGui.CalcTextSize(run.Status).X > room)
+                    ui.Tooltip(run.Status);
+
                 ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
                 if (ui.Button("stop", run.IsRunning ? FontAwesomeIcon.Stop : FontAwesomeIcon.Check, buttonLabel, run.IsRunning ? Theme.Discard : null, width: buttonWidth))
                 {
@@ -571,6 +579,14 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         if (this.confirming is not { } action)
             return;
 
+        // Everything may have been sold by hand or unticked in the meantime.
+        var items = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).OrderByDescending(v => v.Value).ToList();
+        if (items.Count == 0 || (action == CleanupAction.Market && app.Listings.Count == 0))
+        {
+            this.confirming = null;
+            return;
+        }
+
         if (!ImGui.IsPopupOpen(title))
             ImGui.OpenPopup(title);
 
@@ -580,7 +596,6 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         if (!popup)
             return;
 
-        var items = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).OrderByDescending(v => v.Value).ToList();
         ui.Heading(action switch
         {
             CleanupAction.Vendor => $"Sell {items.Count} stacks to a vendor?",
@@ -618,7 +633,10 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         }
 
         var width = 200 * app.Scale;
-        if (ui.Button("confirm", FontAwesomeIcon.Check, action == CleanupAction.Discard ? "Discard them" : "Go ahead", Theme.ForAction(action), width: width, filled: true))
+        var obstacle = app.WhyNot(action);
+        if (obstacle is not null)
+            ui.Notice(FontAwesomeIcon.InfoCircle, obstacle.Short, obstacle.Detail, width);
+        else if (ui.Button("confirm", FontAwesomeIcon.Check, action == CleanupAction.Discard ? "Discard them" : "Go ahead", Theme.ForAction(action), width: width, filled: true))
         {
             app.Start(action);
             this.confirming = null;

@@ -198,6 +198,33 @@ public class ReviewRegressionTests
         Assert.Null(Repricer.Decide(Item(vendor: 10), 1500, live, quote, null, new MarketSettings()).NewPrice);
     }
 
+    /// <summary>With no sales at home, one bait listing there is all that the price rests on.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5000)]
+    public void BaitListingsDoNotSendValuableItemsToTheVendor(double bait)
+    {
+        var verdict = Advisor.Evaluate(Gear(), OnlyElsewhere(bait, 250_000), new CleanupSettings(), Context());
+        Assert.Equal(CleanupAction.Keep, verdict.Action);
+        Assert.Contains("other worlds", verdict.Reason);
+
+        var oneOldSale = Quote(sales: 0) with { Nq = new QualityQuote(null, null, 5000, 0, null, 30_000) };
+        Assert.Equal(CleanupAction.Keep, Advisor.Evaluate(Gear(), oneOldSale, new CleanupSettings(), Context()).Action);
+        Assert.Equal(CleanupAction.Vendor, Advisor.Evaluate(Gear(), OnlyElsewhere(1, 300), new CleanupSettings(), Context()).Action);
+    }
+
+    [Fact]
+    public void AlwaysListRulesDoNotFollowABaitListing()
+    {
+        var settings = new CleanupSettings();
+        settings.Rules.Set(100, false, RuleAction.Market);
+        var quote = OnlyElsewhere(null, 100_000);
+        var planned = Assert.Single(MarketPlanner.Plan([Advisor.Evaluate(Gear(), quote, settings, Context())], settings.Market));
+        LiveListing[] live = [new(1, false, false, false)];
+        var price = PriceAdvisor.SuggestLive(planned.Stack, live, quote, settings.Market)!.UnitPrice;
+        Assert.Contains("dropped", ListingGuard.FindProblem(planned, price, settings.Market));
+    }
+
     [Fact]
     public void AlwaysListRulesAreNotStoppedByTheSmallestPayout()
     {

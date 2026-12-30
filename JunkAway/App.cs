@@ -192,8 +192,18 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public void StoreDuplicates()
     {
-        if (this.IsReady && this.WhyNotStore is null)
-            this.StartRun(new StorageRunner(this, this.Config.StoreStartsNewStacks));
+        if (!this.IsReady || this.WhyNotStore is not null)
+            return;
+
+        this.Refresh();
+        this.StartRun(new StorageRunner(this, this.Config.StoreStartsNewStacks));
+    }
+
+    /// <summary>Reads everything again if that has not just happened. Without an open window, nothing else keeps it up to date.</summary>
+    public void Refresh()
+    {
+        if (this.IsReady && (this.dirty || DateTime.UtcNow - this.lastScan > ScanInterval))
+            this.Scan();
     }
 
     public void StopRun() => this.EndRun("Stopped by you", isError: false);
@@ -206,8 +216,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public void Organize(bool stowGear)
     {
-        if (this.IsReady && this.runner is null)
-            this.StartRun(new TidyRunner(this, this.Config.MergeStacksBeforeOrganizing, stowGear));
+        if (!this.IsReady || this.runner is not null)
+            return;
+
+        // The order depends on the jobs, which are unknown until the first scan.
+        this.Refresh();
+        this.StartRun(new TidyRunner(this, this.Config.MergeStacksBeforeOrganizing, stowGear));
     }
 
     public void UndoOrganize()
@@ -320,6 +334,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         return !this.market.IsLoading && (this.market.Error is not null || wanted.All(id => this.market.Get(id) is not null));
     }
 
+    public void FollowMove(ItemStack stack, uint container, int slot)
+    {
+        if (this.deselected.Contains(KeyOf(stack)))
+            this.deselected.Add((container, slot, stack.RuleKey));
+    }
+
     public int ApplyOrder()
     {
         var moved = 0;
@@ -418,7 +438,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.PlanListings();
         this.RequestPrices(force: false);
 
-        // The game may be busy sorting an area. Keep showing the previous state of the others.
+        // The game may be busy sorting an area. Leave that one out for now.
         var sections = new List<OrganizeSection>();
         foreach (var type in OrganizedTypes)
         {
@@ -581,7 +601,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             }
         }
 
-        this.ShowRun(message ?? ended.Status, isRunning: false, isError);
+        this.ShowRun(message ?? ended.Outcome ?? "Finished", isRunning: false, isError);
         this.steps?.Dispose();
         (ended as IDisposable)?.Dispose();
         this.steps = null;
@@ -591,7 +611,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.MarkDirty();
 
         if (announce && ended is not TidyRunner)
-            Announce(this.Run!, message);
+            Announce(this.Run!, message ?? ended.Outcome);
         if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner or DeliveryRunner or DesynthRunner))
             this.Organize(stowGear: false);
     }
