@@ -273,6 +273,9 @@ public sealed class CleanupSettings
 
     public bool IncludeArmoury { get; set; } = true;
 
+    /// <summary>Lets go of blue, unique and high level gear too, once no job of the player gains anything from it.</summary>
+    public bool ReleaseOutgrownGear { get; set; }
+
     /// <summary>When off, only the exact quality stored in the gear set is protected.</summary>
     public bool ProtectGearsetAnyQuality { get; set; } = true;
 
@@ -283,6 +286,8 @@ public sealed class CleanupSettings
     public bool KeepUnlearned { get; set; } = true;
 
     public bool KeepUpgrades { get; set; } = true;
+
+    public bool KeepQuestItems { get; set; } = true;
 
     public bool KeepArmoire { get; set; } = true;
 
@@ -310,9 +315,6 @@ public sealed class CleanupSettings
 
     /// <summary>Spare gear below this level is not kept for anyone with a gear set, as it is outgrown within hours.</summary>
     public int SpareGearLevel { get; set; } = 50;
-
-    /// <summary>Treat blue gear from earlier expansions like any other spare gear.</summary>
-    public bool ReleasePastEndgame { get; set; }
 
     /// <summary>Refuse to vendor anything automatically that would earn at least this much on the market.</summary>
     public int VendorGuard { get; set; } = 5000;

@@ -50,6 +50,8 @@ internal sealed class ArmouryView(IApp app, Widgets ui, Action<SpaceStep> drawSt
             ProtectionKind.Personalized => "Glamoured, dyed or crested",
             ProtectionKind.Rarity => "Rare gear",
             ProtectionKind.UniqueUntradable => "Hard to replace",
+            ProtectionKind.QuestItem => "One of your quests asks for it",
+            ProtectionKind.Wanted => "Another plugin still needs it",
             _ => "Protected",
         },
         { Action: not CleanupAction.Keep } => "Unticked by you",
@@ -131,10 +133,10 @@ internal sealed class ArmouryView(IApp app, Widgets ui, Action<SpaceStep> drawSt
             v => this.Cleanup.ReleaseSpareGear = v,
             "Below the level cap, only the best piece per job and slot stays. More about this under Settings, Protection.");
         this.Toggle(
-            "Let go of blue gear from earlier expansions too",
-            this.Cleanup.ReleasePastEndgame,
-            v => this.Cleanup.ReleasePastEndgame = v,
-            "Raid, trial and tomestone gear of level 50, 60, 70, 80 and 90. Many players keep it for glamours, and some of it takes a while to get back.");
+            "Let go of gear that none of your jobs need any more",
+            this.Cleanup.ReleaseOutgrownGear,
+            v => this.Cleanup.ReleaseOutgrownGear = v,
+            "Covers blue, unique and high level gear too, once your jobs have something at least as good. Many players keep blue gear from earlier expansions for glamours, and some of it takes a while to get back.");
     }
 
     private void DrawReason(string reason, List<Verdict> items)

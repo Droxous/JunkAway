@@ -2,6 +2,7 @@ using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using JunkAway.Core;
+using JunkAway.Services;
 using JunkAway.UI;
 
 namespace JunkAway;
@@ -30,6 +31,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private readonly WindowSystem windows = new("JunkAway");
     private readonly App app;
+    private readonly Endpoints endpoints;
     private readonly ItemContextMenu contextMenu;
     private readonly MainWindow main;
 
@@ -37,6 +39,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         pluginInterface.Create<Svc>();
         this.app = new App();
+        this.endpoints = new Endpoints(this.app);
         this.contextMenu = new ItemContextMenu(this.app);
         this.main = new MainWindow(this.app);
         this.windows.AddWindow(this.main);
@@ -70,6 +73,7 @@ public sealed class Plugin : IDalamudPlugin
             Svc.Commands.RemoveHandler(ShortCommand);
         this.windows.RemoveAllWindows();
         this.contextMenu.Dispose();
+        this.endpoints.Dispose();
         this.app.Dispose();
     }
 

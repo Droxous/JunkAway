@@ -23,9 +23,6 @@ public sealed record GearNeed(JobInfo Job, bool IsWearable, bool HasSet);
 /// </summary>
 public sealed class GearNeeds
 {
-    /// <summary>Without a gear set, only gear from around the level of a job looks like something that it wears.</summary>
-    private const int LevelsWorn = 10;
-
     private sealed record Candidate(JobInfo Job, bool HasSet, int LevelNow);
 
     private readonly IReadOnlyList<ItemStack> gear;
@@ -56,7 +53,7 @@ public sealed class GearNeeds
         foreach (var (job, hasSet, levelNow) in this.CandidatesFor(slot))
         {
             if (def.ItemLevel <= levelNow || def.EquipLevel > job.Level + levelsAhead || !def.Suits(job)
-                || (!hasSet && (def.EquipLevel > job.Level || def.EquipLevel < job.Level - LevelsWorn)))
+                || (!hasSet && slot != GearSlot.MainHand && def.CanBeEarnedAgain && def.EquipLevel <= job.Level - GearUse.RecentLevels))
                 continue;
 
             // For now, only what can be worn now competes. For later, what can be worn now is just as good if it is better.
@@ -76,6 +73,9 @@ public sealed class GearNeeds
 
         return later;
     }
+
+    /// <summary>With only one ring in a gear set, there is room for another.</summary>
+    private static bool HasRoom(GearsetInfo gearset, GearSlot slot) => slot == GearSlot.Ring && gearset.Items.Count(i => i.Slot == slot) == 1;
 
     private static bool IsSamePlace(ItemStack a, ItemStack b) => a.Area == b.Area && a.Container == b.Container && a.Slot == b.Slot;
 
@@ -104,7 +104,7 @@ public sealed class GearNeeds
             if (sets.Count == 0)
             {
                 // Whatever a class can wear, the job it turns into can wear as well.
-                if (!job.IsBaseClass)
+                if (!this.jobs.Values.Any(j => j.Id != job.Id && j.BaseClass == job.Id))
                     result.Add(new Candidate(job, false, 0));
                 continue;
             }
@@ -112,7 +112,7 @@ public sealed class GearNeeds
             // An empty off-hand usually means that the main hand occupies both.
             if (slot == GearSlot.OffHand && !sets.Exists(g => g.SlotItemLevels.ContainsKey(slot)))
                 continue;
-            result.Add(new Candidate(job, true, sets.Max(g => g.SlotItemLevels.GetValueOrDefault(slot))));
+            result.Add(new Candidate(job, true, sets.Max(g => HasRoom(g, slot) ? 0 : g.SlotItemLevels.GetValueOrDefault(slot))));
         }
 
         return result;

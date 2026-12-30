@@ -8,6 +8,7 @@ using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
+using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using JunkAway.Core;
@@ -24,10 +25,14 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(0.4);
     private static readonly TimeSpan IdleScanInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>Longer than a sale takes, but not so long that something stays for good because another plugin forgot about it.</summary>
+    private static readonly TimeSpan WantedTime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan StorageInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AutoSellPatience = TimeSpan.FromSeconds(20);
 
     private static readonly Obstacle AnotherRun = new("Already running", "Another run is in progress");
+    private static readonly Obstacle NotLearned = new("Not learned yet", "Do the level 19 quest \"Forging the Spirit\" first. Swynbroes gives it at The Bonfire in Central Thanalan");
 
     private readonly ItemCatalog catalog = new();
     private readonly MarketService market = new();
@@ -46,6 +51,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     /// <summary>True while the bags are being organized because another run has just finished.</summary>
     private bool isFollowUp;
+
+    /// <summary>True while the run is a sale that another plugin asked for.</summary>
+    private bool isForPlugin;
+    private HashSet<uint> wantedItems = [];
+    private DateTime wantedUntil;
+
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
     private readonly Dictionary<InventoryType, (uint, int)[]> previousOrder = [];
 
@@ -53,6 +64,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private IEnumerator<float>? steps;
     private DateTime nextStep;
 
+    private readonly QuestItems questItems = new();
+    private readonly ICallGateSubscriber<bool> shopperIsBusy = Svc.PluginInterface.GetIpcSubscriber<bool>("TirelessShopper.IsBusy");
     private bool dirty = true;
     private int seenMarketVersion;
     private DateTime lastScan;
@@ -92,6 +105,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.yieldsFile = new JsonFile<DesynthYields>(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "desynthesis.json"));
         this.yields = this.yieldsFile.Load();
 
+        GameErrors.Start();
         Svc.Framework.Update += this.OnUpdate;
         Svc.GameInventory.InventoryChanged += this.OnInventoryChanged;
         Svc.ClientState.Logout += this.OnLogout;
@@ -139,6 +153,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public RunView? Run { get; private set; }
 
+    /// <summary>What became of the last sale that another plugin asked for.</summary>
+    public (SaleState State, int Done, int Skipped, int Total, string Message) LastSale { get; private set; } = (SaleState.None, 0, 0, 0, "Nothing was sold for another plugin yet");
+
+    /// <summary>True as well while a sale is about to start by itself, or the bags are put in order afterwards.</summary>
+    public bool IsBusy => this.runner is not null || this.autoSellUntil is not null;
+
     public bool CanUndoOrganize => this.previousOrder.Count > 0 && this.runner is null;
 
     public void Dispose()
@@ -149,6 +169,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         Svc.ClientState.TerritoryChanged -= this.OnTerritoryChanged;
         this.EndRun("Plugin unloaded", isError: false, announce: false);
         this.SaveLedger();
+        GameErrors.Stop();
         this.autoRetainer.Dispose();
         this.market.Dispose();
     }
@@ -188,6 +209,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         if (this.runner is not null)
             return AnotherRun;
+        if (action == CleanupAction.Extract && !Extraction.IsUnlocked)
+            return NotLearned;
         if (this.Config.PracticeMode)
             return null;
 
@@ -213,6 +236,9 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private List<Verdict> TargetsOf(CleanupAction action) => action == CleanupAction.Extract
         ? this.Extractable.ToList()
         : this.Verdicts.Where(v => v.Action == action && this.IsSelected(v)).ToList();
+
+    /// <summary>What may be sold without the player starting it. Whether spare gear may go is for the player to say.</summary>
+    private List<Verdict> UnattendedSales() => this.TargetsOf(CleanupAction.Vendor).Where(v => v.Spare is null).ToList();
 
     private void Start(CleanupAction action, IReadOnlyList<Verdict> targets, IReadOnlyList<PlannedListing> listings)
     {
@@ -315,6 +341,76 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         if (this.IsReady && (this.dirty || DateTime.UtcNow - this.lastScan > ScanInterval))
             this.Scan();
+    }
+
+    /// <summary>Sells to the open vendor by the player's rules, but never past the switches that keep a sale from starting by itself.</summary>
+    public (SellAnswer Answer, string Message) SellForPlugin()
+    {
+        var obstacle = this.WhyNot(CleanupAction.Vendor);
+        var (answer, targets) = this.AnswerPlugin(obstacle is null);
+        if (answer == SellAnswer.Started)
+        {
+            this.isForPlugin = true;
+            this.Start(CleanupAction.Vendor, targets, []);
+        }
+
+        return (answer, this.Explain(answer, obstacle));
+    }
+
+    /// <summary>Keeps what another plugin still needs, until it names something else or has not asked for a while.</summary>
+    public void KeepForPlugin(IEnumerable<uint> itemIds)
+    {
+        var isOver = DateTime.UtcNow >= this.wantedUntil;
+        var items = itemIds.ToHashSet();
+        this.wantedUntil = DateTime.UtcNow + WantedTime;
+        if (!isOver && items.SetEquals(this.wantedItems))
+            return;
+
+        this.wantedItems = items;
+        this.MarkDirty();
+    }
+
+    /// <summary>What a sale would do if a shop was open. Whoever asks can save the way there.</summary>
+    public (SellAnswer Answer, int Stacks, string Message) PreviewSale()
+    {
+        var (answer, targets) = this.AnswerPlugin(canSell: true);
+        return (answer, answer == SellAnswer.Started ? targets.Count : 0, answer == SellAnswer.Started ? "Something can be sold" : this.Explain(answer, null));
+    }
+
+    private (SellAnswer Answer, List<Verdict> Targets) AnswerPlugin(bool canSell)
+    {
+        var needsPlayer = this.Config.PracticeMode || this.Config.AsksBefore(CleanupAction.Vendor);
+        if (!needsPlayer && !this.IsBusy && canSell)
+            this.Refresh();
+        var targets = this.UnattendedSales();
+        // Many things stay or go whatever they are worth. Only the others have to wait for their price.
+        var hasPrices = !this.Verdicts.Any(v => v.NeedsPrice);
+        var isReady = this.IsReady && PluginCalls.IsReady(hasPrices, this.market.Error is not null, targets.Count > 0);
+        return (PluginCalls.Decide(needsPlayer, this.IsBusy, canSell, isReady, targets.Count > 0), targets);
+    }
+
+    private string Explain(SellAnswer answer, Obstacle? obstacle) => answer switch
+    {
+        SellAnswer.Started => "Started",
+        SellAnswer.NothingToSell => this.TargetsOf(CleanupAction.Deliver).Count is > 0 and var pieces
+            ? $"Nothing to sell, but {pieces:N0} pieces of gear are waiting for your Grand Company"
+            : this.TargetsOf(CleanupAction.Vendor).Count is > 0 and var spare
+                ? $"Nothing to sell, but {spare:N0} pieces of spare gear can go when you start the sale yourself"
+                : "Nothing to do",
+        SellAnswer.Busy => AnotherRun.Detail,
+        SellAnswer.NotReady => this.market.Error is { } error ? $"There are no prices: {error}" : "Prices are still loading",
+        SellAnswer.NotPossible => obstacle?.Detail ?? "Not possible right now",
+        _ => this.Config.PracticeMode ? "Practice mode is on" : "JunkAway asks before it sells",
+    };
+
+    /// <summary>Only ends what a plugin has started. Whatever the player runs goes on.</summary>
+    public bool StopForPlugin()
+    {
+        if (!this.isForPlugin)
+            return false;
+
+        this.EndRun("Stopped by another plugin", isError: false);
+        return true;
     }
 
     public void StopRun() => this.EndRun("Stopped by you", isError: false);
@@ -543,6 +639,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private AdvisorContext CreateContext() => new(this.reader.Gearsets, this.Jobs, DateTimeOffset.UtcNow)
     {
         CanDeliver = GrandCompany.CanDeliver,
+        QuestItems = this.questItems.Read(),
+        WantedItems = DateTime.UtcNow < this.wantedUntil ? this.wantedItems : [],
         DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
         LevelCap = this.catalog.LevelCap,
         ReadGear = () => this.reader.Read([.. InventoryReader.Bags, .. InventoryReader.Armoury, InventoryType.EquippedItems]),
@@ -574,8 +672,6 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private Verdict EvaluateStored(ItemStack stack, AdvisorContext context)
     {
         var verdict = this.Evaluate(stack, context);
-        if (verdict is { Spare: not null, Action: not CleanupAction.Keep })
-            return verdict with { Action = CleanupAction.Keep, Reason = "Spare gear is not in the way here" };
         return verdict.Action != CleanupAction.Keep && this.Config.Cleanup.Rules.AmountToKeep(stack.Def.Id) > 0
             ? verdict with { Action = CleanupAction.Keep, Reason = "You want to keep some of these" }
             : verdict;
@@ -602,9 +698,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             .Select(s => this.Evaluate(s, context))
             .ToList();
         this.Verdicts = Advisor.Reserve(verdicts, this.Config.Cleanup.Rules);
-        this.Extractable = !Extraction.IsUnlocked
-            ? []
-            : stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
+        this.Extractable = stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
         this.JudgeStorages(context);
         this.movable = this.ReadMovableItems().Select(s => (s.Container, s.Slot)).ToHashSet();
         this.armouryFree = Enum.GetValues<GearSlot>()
@@ -791,10 +885,27 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             : new Obstacle("Open your saddlebag", "Open your saddlebag, a retainer's inventory or a summoning bell first"));
     }
 
+    /// <summary>Tireless Shopper opened the shop to buy something, and closes it again right after that.</summary>
+    private bool IsShopperBusy
+    {
+        get
+        {
+            try
+            {
+                return this.shopperIsBusy.HasFunction && this.shopperIsBusy.InvokeFunc();
+            }
+            catch (Exception ex)
+            {
+                Svc.Log.Debug(ex, "Tireless Shopper does not answer");
+                return false;
+            }
+        }
+    }
+
     private void UpdateAutomation()
     {
         var shopOpen = GameUi.IsOpen("Shop");
-        if (shopOpen && !this.shopWasOpen && this.Config is { SellWhenVendorOpens: true, PracticeMode: false } && this.runner is null)
+        if (shopOpen && !this.shopWasOpen && this.Config is { SellWhenVendorOpens: true, PracticeMode: false } && this.runner is null && !this.IsShopperBusy)
         {
             this.autoSellUntil = DateTime.UtcNow + AutoSellPatience;
             this.MarkDirty();
@@ -810,9 +921,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             else if (!this.dirty && !this.market.IsLoading && this.seenMarketVersion == this.market.Version && this.WhyNot(CleanupAction.Vendor) is null)
             {
                 this.autoSellUntil = null;
-
-                // Whether spare gear may go is for the player to say, and nobody gets asked here.
-                this.Start(CleanupAction.Vendor, this.TargetsOf(CleanupAction.Vendor).Where(v => v.Spare is null).ToList(), []);
+                this.Start(CleanupAction.Vendor, this.UnattendedSales(), []);
             }
         }
 
@@ -871,7 +980,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private void ShowRun(string status, bool isRunning, bool isError)
     {
         if (this.runner is { } r)
+        {
             this.Run = new RunView(r.Title, status, r.Done, r.Skipped, r.Total, r.Gil, r is { Practice: true, HonorsPracticeMode: true }, isRunning, isError, r.Seals);
+            if (this.isForPlugin && isRunning)
+                this.LastSale = (SaleState.Running, r.Done, r.Skipped, r.Total, status);
+        }
     }
 
     /// <param name="message">Why the run ended, or null when it simply finished.</param>
@@ -893,6 +1006,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         }
 
         this.ShowRun(message ?? ended.Outcome ?? "Finished", isRunning: false, isError);
+
+        if (this.isForPlugin)
+        {
+            this.LastSale = (message is null ? SaleState.Done : isError ? SaleState.Failed : SaleState.Stopped, ended.Done, ended.Skipped, ended.Total, this.Run!.Status);
+            this.isForPlugin = false;
+        }
 
         // Organizing afterwards must not replace the report about what the player is really interested in.
         if (!this.isFollowUp)

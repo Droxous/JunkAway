@@ -76,8 +76,8 @@ public sealed record JobInfo(uint Id, string Abbreviation, string Name, JobRole 
 
     public MainStats MainStat { get; init; }
 
-    /// <summary>True for classes that turn into a job, such as Gladiator. Both share one level.</summary>
-    public bool IsBaseClass { get; init; }
+    /// <summary>The class this job grew out of, which is the job itself for everything that never was a class.</summary>
+    public uint BaseClass { get; init; } = Id;
 
     /// <summary>The game groups jobs in bands of its UI priority column, which also covers crafters and gatherers.</summary>
     public static JobRole RoleFromPriority(int uiPriority) => uiPriority switch
@@ -248,7 +248,11 @@ public sealed record ItemStack
         && other.IsCollectable == this.IsCollectable;
 }
 
-public sealed record GearsetInfo(string Name, uint JobId, int ItemLevel, IReadOnlyDictionary<GearSlot, int> SlotItemLevels);
+public sealed record GearsetInfo(string Name, uint JobId, int ItemLevel, IReadOnlyDictionary<GearSlot, int> SlotItemLevels)
+{
+    /// <summary>The pieces themselves, as jobs without a gear set of their own may be able to wear them too.</summary>
+    public IReadOnlyList<ItemDef> Items { get; init; } = [];
+}
 
 public static class ItemClassifier
 {

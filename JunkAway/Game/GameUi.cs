@@ -80,16 +80,18 @@ internal static unsafe class GameUi
     public static bool OpenSalesListMenu(int index) => Send("RetainerSellList", 0, index, 1);
 
     /// <summary>Picks "Adjust Price" from the open context menu, if it is there.</summary>
-    public static bool SelectAdjustPrice()
+    public static bool SelectAdjustPrice() => SelectContextEntry(959);
+
+    /// <summary>Picks the entry of the open context menu that carries the given Addon sheet text, if it is there.</summary>
+    public static bool SelectContextEntry(uint addonTextRow)
     {
-        const uint adjustPriceText = 959;
         const int firstName = 8;
 
         var addon = Get("ContextMenu");
         if (addon == null || addon->AtkValuesCount <= firstName)
             return false;
 
-        var wanted = Svc.Data.GetExcelSheet<Addon>().GetRow(adjustPriceText).Text.ExtractText().Trim();
+        var wanted = Svc.Data.GetExcelSheet<Addon>().GetRow(addonTextRow).Text.ExtractText().Trim();
         var count = Math.Min(addon->AtkValues[0].UInt, addon->AtkValuesCount - (uint)firstName);
         for (var i = 0; i < count; i++)
         {

@@ -12,7 +12,11 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
 {
     private const float PriceTimeout = 25;
 
+    /// <summary>After that many searches in a row without an answer, the retainer keeps its prices.</summary>
+    private const int MostUnanswered = 2;
+
     private int unchanged;
+    private int unanswered;
 
     public override bool ActsInPractice => true;
 
@@ -43,8 +47,16 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
         foreach (var wait in WaitFor(() => this.Host.HasQuotes(stacks.Select(s => s.Def.Id)), PriceTimeout))
             yield return wait;
 
+        this.unanswered = 0;
         foreach (var stack in stacks)
         {
+            // The next retainer gets another chance, and everything else in a round goes on.
+            if (this.unanswered >= MostUnanswered)
+            {
+                this.Skip(stack, "the market board does not answer at the moment");
+                continue;
+            }
+
             if (!GameUi.IsOpen(SalesWindow))
                 throw new RunAbortedException("The retainer's sales window was closed");
 
@@ -62,6 +74,17 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
         if (index < 0 || current <= 0)
         {
             this.Skip(stack, "it is no longer for sale");
+            yield break;
+        }
+
+        // The window and the market board take seconds, so only open them when the price can change.
+        var cleanup = this.Host.Config.Cleanup;
+        var rule = cleanup.Rules.IsLocked(stack) ? new ItemRule { Action = RuleAction.Lock } : cleanup.Rules.Find(stack.Def.Id, stack.IsHq);
+        if (Repricer.WhyKeep(stack, this.Host.GetQuote(stack.Def.Id), rule) is { } reason)
+        {
+            this.Note($"Kept {stack.Def.Name} at {current:N0}: {reason}");
+            this.unchanged++;
+            this.Done++;
             yield break;
         }
 
@@ -97,12 +120,13 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
         {
             foreach (var wait in CancelPriceWindow())
                 yield return wait;
-            this.Fail(stack, "the market board did not answer");
+            this.unanswered++;
+            this.Skip(stack, "the market board did not answer");
             yield break;
         }
 
-        var cleanup = this.Host.Config.Cleanup;
-        var rule = cleanup.Rules.IsLocked(stack) ? new ItemRule { Action = RuleAction.Lock } : cleanup.Rules.Find(stack.Def.Id, stack.IsHq);
+        this.unanswered = 0;
+
         var decision = Repricer.Decide(stack, current, live, this.Host.GetQuote(stack.Def.Id), rule, cleanup.Market);
         if (decision.NewPrice is not { } price)
         {
