@@ -46,6 +46,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     /// <summary>True while the bags are being organized because another run has just finished.</summary>
     private bool isFollowUp;
+
+    /// <summary>True while the run is a sale that another plugin asked for.</summary>
+    private bool isForPlugin;
+
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
     private readonly Dictionary<InventoryType, (uint, int)[]> previousOrder = [];
 
@@ -138,6 +142,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     History IRunnerHost.History => this.history;
 
     public RunView? Run { get; private set; }
+
+    /// <summary>What became of the last sale that another plugin asked for.</summary>
+    public (SaleState State, int Done, int Skipped, int Total, string Message) LastSale { get; private set; } = (SaleState.None, 0, 0, 0, "Nothing was sold for another plugin yet");
+
+    /// <summary>True as well while a sale is about to start by itself, or the bags are put in order afterwards.</summary>
+    public bool IsBusy => this.runner is not null || this.autoSellUntil is not null;
 
     public bool CanUndoOrganize => this.previousOrder.Count > 0 && this.runner is null;
 
@@ -315,6 +325,43 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         if (this.IsReady && (this.dirty || DateTime.UtcNow - this.lastScan > ScanInterval))
             this.Scan();
+    }
+
+    /// <summary>Sells to the open vendor by the player's rules, but never past the switches that keep a sale from starting by itself.</summary>
+    public (SellAnswer Answer, string Message) SellForPlugin()
+    {
+        var needsPlayer = this.Config.PracticeMode || this.Config.AsksBefore(CleanupAction.Vendor);
+        var obstacle = this.WhyNot(CleanupAction.Vendor);
+        if (!needsPlayer && obstacle is null)
+            this.Refresh();
+        var targets = this.TargetsOf(CleanupAction.Vendor);
+        var answer = PluginCalls.Decide(
+            needsPlayer, this.IsBusy, obstacle is null, this.IsReady && !this.market.IsLoading && this.seenMarketVersion == this.market.Version, targets.Count > 0);
+        if (answer == SellAnswer.Started)
+        {
+            this.isForPlugin = true;
+            this.Start(CleanupAction.Vendor, targets, []);
+        }
+
+        return (answer, answer switch
+        {
+            SellAnswer.Started => "Started",
+            SellAnswer.NothingToSell => "Nothing to do",
+            SellAnswer.Busy => AnotherRun.Detail,
+            SellAnswer.NotReady => "Prices are still loading",
+            SellAnswer.NotPossible => obstacle?.Detail ?? "Not possible right now",
+            _ => this.Config.PracticeMode ? "Practice mode is on" : "JunkAway asks before it sells",
+        });
+    }
+
+    /// <summary>Only ends what a plugin has started. Whatever the player runs goes on.</summary>
+    public bool StopForPlugin()
+    {
+        if (!this.isForPlugin)
+            return false;
+
+        this.EndRun("Stopped by another plugin", isError: false);
+        return true;
     }
 
     public void StopRun() => this.EndRun("Stopped by you", isError: false);
@@ -865,7 +912,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private void ShowRun(string status, bool isRunning, bool isError)
     {
         if (this.runner is { } r)
+        {
             this.Run = new RunView(r.Title, status, r.Done, r.Skipped, r.Total, r.Gil, r is { Practice: true, HonorsPracticeMode: true }, isRunning, isError, r.Seals);
+            if (this.isForPlugin && isRunning)
+                this.LastSale = (SaleState.Running, r.Done, r.Skipped, r.Total, status);
+        }
     }
 
     /// <param name="message">Why the run ended, or null when it simply finished.</param>
@@ -887,6 +938,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         }
 
         this.ShowRun(message ?? ended.Outcome ?? "Finished", isRunning: false, isError);
+
+        if (this.isForPlugin)
+        {
+            this.LastSale = (message is null ? SaleState.Done : isError ? SaleState.Failed : SaleState.Stopped, ended.Done, ended.Skipped, ended.Total, this.Run!.Status);
+            this.isForPlugin = false;
+        }
 
         // Organizing afterwards must not replace the report about what the player is really interested in.
         if (!this.isFollowUp)
