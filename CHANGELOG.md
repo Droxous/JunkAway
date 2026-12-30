@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- New: Other plugins, such as Tireless, can have JunkAway sell at an open shop and see how it went. That only works while practice mode and "Ask before selling and listing" are off.
+- Fix: A sale that Tireless asked for right after logging in did nothing, because the prices were still loading.
+
+Not tested in the game yet.
+
 ## 1.2.1
 
 - Fix: Item levels in group rules, amounts to always keep and minimum prices ignored what you typed.
