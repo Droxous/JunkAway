@@ -238,6 +238,7 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
 
             var name = entry->NameString;
             var levels = new Dictionary<GearSlot, int>();
+            var items = new List<ItemDef>();
             for (var index = 0; index < entry->Items.Length; index++)
             {
                 var id = entry->Items[index].ItemId;
@@ -251,11 +252,14 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
 
                 // Both ring positions share a slot. The weaker ring is the one an upgrade would replace.
                 var slot = index == (int)GearSlot.Ring + 1 ? GearSlot.Ring : (GearSlot)index;
-                var level = catalog.Get(ItemRules.Split(id).ItemId)?.ItemLevel ?? 0;
+                var def = catalog.Get(ItemRules.Split(id).ItemId);
+                if (def is not null)
+                    items.Add(def);
+                var level = def?.ItemLevel ?? 0;
                 levels[slot] = levels.TryGetValue(slot, out var current) ? Math.Min(current, level) : level;
             }
 
-            gearsets.Add(new GearsetInfo(name, entry->ClassJob, entry->ItemLevel, levels));
+            gearsets.Add(new GearsetInfo(name, entry->ClassJob, entry->ItemLevel, levels) { Items = items });
         }
 
         this.Gearsets = gearsets;

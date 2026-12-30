@@ -57,7 +57,7 @@ internal sealed class ItemCatalog
             j.Name.ExtractText(),
             JobInfo.RoleFromPriority(j.UIPriority),
             j.UIPriority,
-            Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0))
+            Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0) { BaseClass = j.ClassJobParent.RowId })
         .ToDictionary(j => j.Id);
 
     private ItemDef? Create(uint itemId)

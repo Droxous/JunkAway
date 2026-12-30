@@ -28,6 +28,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private static readonly TimeSpan AutoSellPatience = TimeSpan.FromSeconds(20);
 
     private static readonly Obstacle AnotherRun = new("Already running", "Another run is in progress");
+    private static readonly Obstacle NotLearned = new("Not learned yet", "Do the level 19 quest \"Forging the Spirit\" first. Swynbroes gives it at The Bonfire in Central Thanalan");
 
     private readonly ItemCatalog catalog = new();
     private readonly MarketService market = new();
@@ -96,6 +97,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.yieldsFile = new JsonFile<DesynthYields>(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "desynthesis.json"));
         this.yields = this.yieldsFile.Load();
 
+        GameErrors.Start();
         Svc.Framework.Update += this.OnUpdate;
         Svc.GameInventory.InventoryChanged += this.OnInventoryChanged;
         Svc.ClientState.Logout += this.OnLogout;
@@ -159,6 +161,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         Svc.ClientState.TerritoryChanged -= this.OnTerritoryChanged;
         this.EndRun("Plugin unloaded", isError: false, announce: false);
         this.SaveLedger();
+        GameErrors.Stop();
         this.autoRetainer.Dispose();
         this.market.Dispose();
     }
@@ -198,6 +201,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         if (this.runner is not null)
             return AnotherRun;
+        if (action == CleanupAction.Extract && !Extraction.IsUnlocked)
+            return NotLearned;
         if (this.Config.PracticeMode)
             return null;
 
@@ -645,9 +650,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             .Select(s => this.Evaluate(s, context))
             .ToList();
         this.Verdicts = Advisor.Reserve(verdicts, this.Config.Cleanup.Rules);
-        this.Extractable = !Extraction.IsUnlocked
-            ? []
-            : stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
+        this.Extractable = stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
         this.JudgeStorages(context);
         this.movable = this.ReadMovableItems().Select(s => (s.Container, s.Slot)).ToHashSet();
         this.armouryFree = Enum.GetValues<GearSlot>()

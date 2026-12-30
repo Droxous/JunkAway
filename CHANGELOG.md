@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- New: Sell gear that none of your jobs need any more, also from the armoury chest and also when it is blue or unique. It must be in no gear set and no better than what your jobs have. Off at first, switch it on under Settings, What to sell.
+- Changed: When the game does not react to extracting materia, JunkAway tries again through the menu of the item.
+- Changed: If you have not learned to extract materia yet, JunkAway says so and tells you which quest you need.
+- Changed: When extracting materia fails, JunkAway shows what the game said about it.
+
+Not tested in the game yet.
+
 ## 1.3.0
 
 - New: Other plugins, such as Tireless, can have JunkAway sell at an open shop and see how it went. That only works while practice mode and "Ask before selling and listing" are off.
