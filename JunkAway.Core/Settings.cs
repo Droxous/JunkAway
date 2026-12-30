@@ -273,6 +273,9 @@ public sealed class CleanupSettings
 
     public bool IncludeArmoury { get; set; } = true;
 
+    /// <summary>Lets go of blue, unique and high level gear too, once no job of the player gains anything from it.</summary>
+    public bool ReleaseOutgrownGear { get; set; }
+
     /// <summary>When off, only the exact quality stored in the gear set is protected.</summary>
     public bool ProtectGearsetAnyQuality { get; set; } = true;
 
