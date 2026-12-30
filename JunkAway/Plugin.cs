@@ -121,6 +121,8 @@ public sealed class Plugin : IDalamudPlugin
                 this.app.Refresh();
                 if (this.app.WhyNotRound is { } reason)
                     Svc.Chat.PrintError(reason.Detail, "JunkAway");
+                else if (this.app.PricesLoading && this.app.Config.Round is { List: true } or { Sell: true })
+                    Svc.Chat.Print("Prices are still loading, please try again in a moment", "JunkAway");
                 else
                     this.main.BeginRound();
                 break;

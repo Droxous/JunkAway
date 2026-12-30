@@ -20,7 +20,7 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
             var bags = this.Host.ReadMovableItems()
                 .Where(s => s.Area == BagArea.Inventory && !refused.Contains((s.Container, s.Slot)))
                 .ToList();
-            if (FindMove(bags, mergeStacks, stowGear) is not { } move)
+            if (FindMove(bags, mergeStacks, stowGear ? this.Stowable(bags) : []) is not { } move)
                 break;
 
             this.Status = move.Stack.Def.Name;
@@ -50,15 +50,22 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
         this.Total = this.Done;
     }
 
-    private static (ItemStack Stack, InventoryType Container, int Slot)? FindMove(List<ItemStack> bags, bool merge, bool stow)
+    /// <summary>When it is about room, gear that is on its way out must not take the free slots of the armoury chest.</summary>
+    private List<ItemStack> Stowable(List<ItemStack> bags)
+    {
+        if (arrange)
+            return bags;
+
+        var kept = this.Host.ReadStorableItems().Select(s => (s.Container, s.Slot)).ToHashSet();
+        return bags.Where(s => kept.Contains((s.Container, s.Slot))).ToList();
+    }
+
+    private static (ItemStack Stack, InventoryType Container, int Slot)? FindMove(List<ItemStack> bags, bool merge, List<ItemStack> stowable)
     {
         if (merge && Organizer.FindMerge(bags) is { } pair)
             return (pair.From, (InventoryType)pair.To.Container, pair.To.Slot);
 
-        if (!stow)
-            return null;
-
-        foreach (var stack in bags)
+        foreach (var stack in stowable)
         {
             if (stack.Def.Slot is not { } slot || InventoryReader.ArmourySectionOf(slot) is not { } section)
                 continue;
