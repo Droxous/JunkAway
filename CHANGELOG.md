@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0
+
+- New: Another plugin can name items that it still needs, and JunkAway keeps them. Tireless uses this for what it crafts or gathers for your plan and your Grand Company.
+- Changed: The item levels kept below your best gear set now fit your level. 50 stays 50 from item level 500 on, but means 10 at item level 100. Before, hardly any gear was sold on the way there.
+- Changed: When there is nothing to sell for Tireless, the answer says how many pieces of gear are waiting for your Grand Company.
+- Fix: One very cheap sale could make a valuable item look worthless, so that it went to a vendor. Prices on other worlds now count as well when an item rarely sells at home or its sales there don't fit its listings.
+- Fix: When the price of an item fell, updating prices could raise yours far above everyone else's, where it then stayed. Three similar low listings now count as the real price.
+- Fix: The only weapon or tool of a job without a gear set could be sold when it was more than ten levels below that job.
+- Fix: With full bags, items of which you always keep some could end the whole sale. Now whole stacks go first, and what can't be split is skipped.
+- Fix: When the market board does not answer, a retainer round no longer ends with the retainer still open. That retainer keeps its prices, and the round goes on.
+
+Not tested in the game yet.
+
 ## 1.6.0
 
 - New: Items that a quest in your journal asks for are kept, such as gear for a class quest. A rule of your own for that item still wins.

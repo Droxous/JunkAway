@@ -96,6 +96,9 @@ public static class PriceAdvisor
 {
     public const int MaxUnitPrice = 999_999_999;
 
+    private const int FallenListings = 3;
+    private const double FallenSpread = 1.25;
+
     /// <summary>Suggests an asking price from crowd-sourced data, or null when there is nothing to go by.</summary>
     public static PriceSuggestion? Suggest(ItemStack stack, MarketQuote? quote, MarketSettings settings)
     {
@@ -109,7 +112,7 @@ public static class PriceAdvisor
         if (!stack.IsHq && quote.Hq.MinListing is { } hqLowest && (lowest is null || hqLowest < lowest))
             lowest = hqLowest;
 
-        return Decide(stack, lowest, quality, settings);
+        return Decide(stack, lowest, quality, Floor(quality, settings), settings);
     }
 
     /// <summary>Same as <see cref="Suggest"/>, but against the listings the game is showing right now.</summary>
@@ -122,17 +125,19 @@ public static class PriceAdvisor
             .Where(l => !l.OnMannequin && l.UnitPrice > 0 && (!stack.IsHq || l.IsHq))
             .OrderBy(l => l.UnitPrice)
             .ToList();
+        if (HasFallen(competing, floor))
+            floor = 0;
 
         // Skip past bait listings to the first serious competitor.
         var target = competing.FirstOrDefault(l => l.UnitPrice >= floor) ?? competing.FirstOrDefault();
         if (target is null)
-            return Decide(stack, null, quality, settings);
+            return Decide(stack, null, quality, floor, settings);
 
         // Matching our own retainers avoids a price war with ourselves.
         if (target.IsOwn && target.UnitPrice >= floor)
             return Clamp(stack, target.UnitPrice, "matches your own listing");
 
-        return Decide(stack, target.UnitPrice, quality, settings);
+        return Decide(stack, target.UnitPrice, quality, floor, settings);
     }
 
     /// <summary>True when the item has been sold on the home world, so that its usual price there is known.</summary>
@@ -140,7 +145,8 @@ public static class PriceAdvisor
 
     /// <summary>What a stack usually brings on other worlds after tax. Null when regular sales at home say more about its value.</summary>
     public static long? ValueElsewhere(ItemStack stack, MarketQuote quote, MarketSettings settings) =>
-        stack.CanListOnMarket && quote.For(stack.IsHq) is { AverageSale: null, Elsewhere: { } price }
+        stack.CanListOnMarket && quote.For(stack.IsHq) is { Elsewhere: { } price } quality
+        && (quality.AverageSale is null || quality.DailySales < settings.MinimumDailySales || HasOddSales(quality, settings))
             ? Net((long)Math.Min(price, MaxUnitPrice), stack.Quantity, settings)
             : null;
 
@@ -165,6 +171,21 @@ public static class PriceAdvisor
 
     private static double? HomePrice(QualityQuote quality) => quality.AverageSale ?? quality.RecentSale;
 
+    /// <summary>True when sales at home were far below both what is asked there and the price elsewhere, such as one sale by mistake.</summary>
+    private static bool HasOddSales(QualityQuote quality, MarketSettings settings) =>
+        HomePrice(quality) is { } value
+        && value < quality.MinListing * settings.LowballPercent / 100d
+        && value < quality.Elsewhere * settings.LowballPercent / 100d;
+
+    /// <summary>
+    /// True when several others ask for about the same low price. One of them may be bait, but together they show that the price has fallen.
+    /// </summary>
+    private static bool HasFallen(List<LiveListing> competing, double floor)
+    {
+        var low = competing.Where(l => !l.IsOwn && l.UnitPrice < floor).Take(FallenListings).ToList();
+        return low.Count == FallenListings && low[^1].UnitPrice <= low[0].UnitPrice * FallenSpread;
+    }
+
     /// <summary>
     /// Listings below this are considered bait. Only sales at home count here: prices elsewhere may rest on a single absurd
     /// listing, which would make every honest one at home look like bait.
@@ -172,13 +193,13 @@ public static class PriceAdvisor
     private static double Floor(QualityQuote quality, MarketSettings settings) =>
         HomePrice(quality) is { } value ? value * settings.LowballPercent / 100d : 0;
 
-    private static PriceSuggestion? Decide(ItemStack stack, double? lowest, QualityQuote quality, MarketSettings settings)
+    private static PriceSuggestion? Decide(ItemStack stack, double? lowest, QualityQuote quality, double floor, MarketSettings settings)
     {
-        var reference = HomePrice(quality) ?? quality.Elsewhere;
+        var reference = HasOddSales(quality, settings) ? quality.Elsewhere : HomePrice(quality) ?? quality.Elsewhere;
         if (lowest is null)
             return reference is null ? null : Clamp(stack, reference.Value, "average sale, nobody else is selling");
 
-        if (lowest < Floor(quality, settings))
+        if (lowest < floor)
             return Clamp(stack, reference!.Value, "average sale, lowest listing looks like bait");
 
         var undercut = settings.UndercutMode switch

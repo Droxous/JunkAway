@@ -11,7 +11,8 @@ internal sealed class VendorRunner : Runner
     public VendorRunner(IRunnerHost host, IReadOnlyList<Verdict> targets)
         : base(host, "Selling to vendor")
     {
-        this.targets = targets;
+        // Whole stacks first, as they make the room that is needed to split others.
+        this.targets = [.. targets.OrderBy(t => t.Reserved > 0)];
         this.Total = targets.Count;
     }
 
@@ -43,12 +44,18 @@ internal sealed class VendorRunner : Runner
 
             if (target.Reserved > 0)
             {
+                if (InventoryReader.FreeBagSlots().Count == 0)
+                {
+                    this.Skip(stack, "a part of it stays, and splitting it needs a free bag slot");
+                    continue;
+                }
+
                 ItemStack? part = null;
                 foreach (var wait in this.SplitOff(stack, target.Quantity, p => part = p))
                     yield return wait;
                 if (part is null || this.Host.Revalidate(verdict with { Stack = part }, part.Quantity) is not { } split)
                 {
-                    this.Fail(stack, "the part to keep could not be split off, which needs a free bag slot");
+                    this.Fail(stack, "the part to keep could not be split off");
                     yield return this.Pause;
                     continue;
                 }
