@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.6.0
+
+- New: Items that a quest in your journal asks for are kept, such as gear for a class quest. A rule of your own for that item still wins.
+- Changed: Gear near the level of your jobs is also kept when you have no gear set at all yet.
+- Changed: What a gatherer or crafter wears no longer counts as gear for your fighting jobs, and the other way round. That matters for accessories that fit everyone.
+- Changed: A better answer for Tireless: only items whose price matters have to wait for prices, so a sale can start sooner.
+- Changed: When Tireless Shopper opens a shop to buy something, JunkAway does not start to sell in between.
+- Fix: With only one ring in a gear set, a second ring was not recognized as an upgrade.
+
+Not tested in the game yet.
+
 ## 1.5.0
 
 - New: Other plugins, such as Tireless, can ask whether there is anything to sell before they walk to a shop.
