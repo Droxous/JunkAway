@@ -6,7 +6,7 @@ namespace JunkAway.Services;
 internal sealed class Endpoints : IDisposable
 {
     private const string Prefix = "JunkAway.";
-    private const int Version = 2;
+    private const int Version = 3;
 
     private readonly List<ICallGateProvider> gates = [];
 
@@ -23,6 +23,11 @@ internal sealed class Endpoints : IDisposable
         {
             var (answer, stacks, message) = app.PreviewSale();
             return ((int)answer, stacks, message);
+        });
+        this.Offer("KeepItems", (uint[] items) =>
+        {
+            app.KeepForPlugin(items);
+            return true;
         });
         this.Offer("GetStatus", () =>
         {
@@ -42,7 +47,17 @@ internal sealed class Endpoints : IDisposable
     private void Offer<T>(string name, Func<T> answer)
     {
         var gate = Svc.PluginInterface.GetIpcProvider<T>(Prefix + name);
-        gate.RegisterFunc(() => Svc.Framework.IsInFrameworkUpdateThread ? answer() : Svc.Framework.RunOnFrameworkThread(answer).GetAwaiter().GetResult());
+        gate.RegisterFunc(() => OnFramework(answer));
         this.gates.Add(gate);
     }
+
+    private void Offer<TIn, TOut>(string name, Func<TIn, TOut> answer)
+    {
+        var gate = Svc.PluginInterface.GetIpcProvider<TIn, TOut>(Prefix + name);
+        gate.RegisterFunc(value => OnFramework(() => answer(value)));
+        this.gates.Add(gate);
+    }
+
+    private static T OnFramework<T>(Func<T> answer) =>
+        Svc.Framework.IsInFrameworkUpdateThread ? answer() : Svc.Framework.RunOnFrameworkThread(answer).GetAwaiter().GetResult();
 }
