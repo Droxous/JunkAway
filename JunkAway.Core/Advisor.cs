@@ -114,7 +114,7 @@ public static class Advisor
             Action = CleanupAction.Keep,
             Reason = string.Empty,
             Protections = protections,
-            Tips = Tips(stack, protections),
+            Tips = Tips(stack, protections, settings, context),
             Rule = rule,
             Group = group,
             Quote = quote,
@@ -322,6 +322,8 @@ public static class Advisor
     {
         var def = stack.Def;
         var list = new List<Protection>();
+        var checksUse = ChecksUse(stack, settings);
+        var outgrown = IsReleased(stack, settings, context);
 
         void Add(ProtectionKind kind, string text) => list.Add(new Protection(kind, text));
 
@@ -340,12 +342,12 @@ public static class Advisor
 
         if (def.IsGear)
         {
-            if (settings.KeepUpgrades && FindUpgrade(def, context) is { } upgrade)
-                Add(ProtectionKind.Upgrade, $"Upgrade for {upgrade.Name} (item level {def.ItemLevel})");
-            if (settings.LevelingRange > 0 && FindGrowth(def, context, settings.LevelingRange) is { } job)
+            if (settings.KeepUpgrades && (checksUse ? GearUse.FindUpgrade(def, context)?.Name : FindUpgrade(def, context)?.Name) is { } upgrade)
+                Add(ProtectionKind.Upgrade, $"Upgrade for {(checksUse ? "your " : string.Empty)}{upgrade} (item level {def.ItemLevel})");
+            if (settings.LevelingRange > 0 && (checksUse ? GearUse.FindGrowth(def, context, settings.LevelingRange) : FindGrowth(def, context, settings.LevelingRange)) is { } job)
                 Add(ProtectionKind.Leveling, $"Your {job.Name} can wear this at level {def.EquipLevel}");
             // Whoever names item levels or a rarity in a group rule has already thought about them.
-            if (settings.KeepItemLevelMargin > 0 && group is not { MaxItemLevel: > 0 } && context.BestGearsetItemLevel > 0
+            if (!outgrown && settings.KeepItemLevelMargin > 0 && group is not { MaxItemLevel: > 0 } && context.BestGearsetItemLevel > 0
                 && def.ItemLevel > context.BestGearsetItemLevel - settings.KeepItemLevelMargin)
                 Add(ProtectionKind.ItemLevel, $"Item level {def.ItemLevel} is close to your best gear");
             if (settings.KeepMelded && stack.MateriaCount > 0)
@@ -364,13 +366,20 @@ public static class Advisor
             Add(ProtectionKind.ExchangeCurrency, "Can be traded in at an exchange vendor");
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
-        if (settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
+        if (!(outgrown && def.EffectiveRarity <= GearUse.HighestRarity) && settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
             Add(ProtectionKind.Rarity, "Rare item");
-        if (settings.KeepUniqueUntradable && def is { Unique: true, Untradable: true })
+        if (!outgrown && settings.KeepUniqueUntradable && def is { Unique: true, Untradable: true })
             Add(ProtectionKind.UniqueUntradable, "Unique and untradable, hard to replace");
 
         return list;
     }
+
+    /// <summary>Only what the player carries. Whatever is stored away was put there on purpose.</summary>
+    private static bool ChecksUse(ItemStack stack, CleanupSettings settings) =>
+        settings.ReleaseOutgrownGear && stack.Def.IsGear && stack.Area is (BagArea.Inventory or BagArea.Armoury);
+
+    private static bool IsReleased(ItemStack stack, CleanupSettings settings, AdvisorContext context) =>
+        ChecksUse(stack, settings) && stack.Gearsets.Count == 0 && GearUse.IsOutgrown(stack.Def, context);
 
     /// <summary>Finds a gear set that would gain item level from this piece on a job that can wear it right now.</summary>
     private static GearsetInfo? FindUpgrade(ItemDef def, AdvisorContext context) =>
@@ -405,9 +414,11 @@ public static class Advisor
         return null;
     }
 
-    private static List<string> Tips(ItemStack stack, List<Protection> protections)
+    private static List<string> Tips(ItemStack stack, List<Protection> protections, CleanupSettings settings, AdvisorContext context)
     {
         var tips = new List<string>();
+        if (IsReleased(stack, settings, context))
+            tips.Add("Not in a gear set, and all your jobs that can wear it have something at least as good");
         if (stack.Def is { Marketable: true, IsGear: true } && !stack.CanListOnMarket)
             tips.Add("Has been worn, so it can no longer be listed on the market");
         return tips;

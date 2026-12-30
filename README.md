@@ -64,6 +64,8 @@ Unless you make a rule for the item:
 - minions, rolls and cards you have not learned
 - rare items, unique untradable items, armoire items, collectables, and tokens for exchange vendors
 
+**Outgrown gear.** Most gear from dungeons is blue, unique and untradable, so it stays in your armoury chest by default. Switch on *Let go of gear that none of your jobs need any more* under *Settings*, *What to sell* to have it go too. JunkAway then compares every piece in your bags and armoury chest with what each of your jobs has in its gear sets. It only lets go of what is in no gear set and no better for any job that can wear it, now or later. A job without a gear set is compared with what it could borrow from your other gear sets, and keeps whatever beats that. Relics and gear for level 1 always need a rule of their own.
+
 Every item is checked again right before anything happens to it. A listing is only confirmed when the game shows exactly the intended price and quantity, a discard only when the game asks the expected question, and a desynthesis only when the game is about to take apart exactly that piece. Gear is only handed in when every copy you own may go, because the game picks the copy.
 
 **Practice mode** is on after installing. Runs then only show what they would do. Updating prices still opens the retainer windows to compare, but cancels every change. Organizing, storing and fetching work either way.
