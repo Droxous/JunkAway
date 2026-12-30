@@ -95,6 +95,7 @@ internal sealed class ItemCatalog
             ArmoireStorable = this.armoireItems.Contains(itemId),
             ExchangeCurrency = slot is null && this.exchangeItems.Contains(itemId),
             ExpertDeliverySeals = (int)seals,
+            YieldsMateria = row.MaterializeType > 0,
             DesynthJobId = row.Desynth > 0 ? row.ClassJobRepair.RowId : 0,
         };
     }

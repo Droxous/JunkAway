@@ -25,6 +25,7 @@ internal static class Theme
     public static readonly Vector4 Discard = Rgb(0xEC7368);
     public static readonly Vector4 Deliver = Rgb(0xE58FC0);
     public static readonly Vector4 Desynth = Rgb(0x5BBFE8);
+    public static readonly Vector4 Extract = Rgb(0xB4D65F);
     public static readonly Vector4 Keep = Rgb(0x8792A3);
     public static readonly Vector4 Locked = Rgb(0xB79CF5);
     public static readonly Vector4 HighQuality = Rgb(0xF3D27A);
@@ -43,7 +44,18 @@ internal static class Theme
         CleanupAction.Discard => Discard,
         CleanupAction.Deliver => Deliver,
         CleanupAction.Desynth => Desynth,
+        CleanupAction.Extract => Extract,
         _ => Keep,
+    };
+
+    public static Vector4 ForRule(RuleAction action) => action switch
+    {
+        RuleAction.Lock => Locked,
+        RuleAction.Vendor => Vendor,
+        RuleAction.Market => Market,
+        RuleAction.Discard => Discard,
+        RuleAction.Deliver => Deliver,
+        _ => Desynth,
     };
 
     public static Vector4 ForGroup(int index) => index < 0 ? Faint : GroupColors[index % GroupColors.Length];

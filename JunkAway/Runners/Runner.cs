@@ -16,26 +16,36 @@ internal abstract class Runner(IRunnerHost host, string title)
     private const float PollInterval = 0.05f;
     private const int MaxFailuresInARow = 3;
 
+    /// <summary>More than enough to see what happened, without growing forever.</summary>
+    private const int MaxLogLines = 400;
+
     private readonly Random random = new();
+    private readonly List<string> log = [];
     private int failuresInARow;
 
     protected IRunnerHost Host { get; } = host;
 
     public string Title { get; } = title;
 
-    public string Status { get; protected set; } = "Starting";
+    /// <summary>What the run does to items. Null when it does several things, or nothing that could go wrong.</summary>
+    public virtual CleanupAction? Action => null;
+
+    /// <summary>What happened so far, line by line.</summary>
+    public virtual IReadOnlyList<string> Log => this.log;
+
+    public virtual string Status { get; protected set; } = "Starting";
 
     /// <summary>Anything worth telling once the run is through.</summary>
-    public string? Outcome { get; protected set; }
+    public virtual string? Outcome { get; protected set; }
 
-    public int Total { get; protected set; }
+    public virtual int Total { get; protected set; }
 
-    public int Done { get; protected set; }
+    public virtual int Done { get; protected set; }
 
-    public int Skipped { get; protected set; }
+    public virtual int Skipped { get; protected set; }
 
     /// <summary>Gil earned so far. For market listings this is the expected payout.</summary>
-    public long Gil { get; protected set; }
+    public virtual long Gil { get; protected set; }
 
     /// <summary>Company seals earned so far.</summary>
     public long Seals { get; protected set; }
@@ -81,6 +91,7 @@ internal abstract class Runner(IRunnerHost host, string title)
     {
         this.failuresInARow = 0;
         this.Done++;
+        this.Note($"{action}: {stack.Def.Name} x{quantity}, {earned:N0}");
         if (action == CleanupAction.Deliver)
             this.Seals += earned;
         else
@@ -92,6 +103,7 @@ internal abstract class Runner(IRunnerHost host, string title)
     {
         this.failuresInARow = 0;
         this.Done++;
+        this.Note($"New price: {stack.Def.Name}, {oldPrice:N0} to {newPrice:N0}");
         this.Host.History.Add(new HistoryEntry(
             DateTime.Now, CleanupAction.Market, stack.Def.Id, stack.Def.Name, stack.Def.IconId, stack.IsHq, stack.Quantity, newPrice, this.Practice, oldPrice));
     }
@@ -99,13 +111,22 @@ internal abstract class Runner(IRunnerHost host, string title)
     protected void Skip(ItemStack stack, string reason)
     {
         this.Skipped++;
-        Svc.Log.Information($"Skipped {stack.Def.Name}: {reason}");
+        this.Note($"Skipped {stack.Def.Name}: {reason}");
+    }
+
+    /// <summary>Remembers a detail for the plugin log and for reports.</summary>
+    protected void Note(string text)
+    {
+        Svc.Log.Information(text);
+        if (this.log.Count < MaxLogLines)
+            this.log.Add($"{DateTime.Now:HH:mm:ss} {text}");
     }
 
     /// <summary>Skips an item the game did not respond to, and gives up when that keeps happening.</summary>
     protected void Fail(ItemStack stack, string reason)
     {
         this.Skip(stack, reason);
+        this.Note($"Slot {stack.Container}/{stack.Slot}, open windows: {string.Join(", ", GameUi.VisibleWindows())}");
         if (++this.failuresInARow >= MaxFailuresInARow)
             throw new RunAbortedException($"Stopped after {MaxFailuresInARow} items in a row failed. Last problem: {reason}");
     }
@@ -164,6 +185,12 @@ internal interface IRunnerHost
 
     /// <summary>Items in the bags that may go into storage: not on ignored pages, and not about to be sold.</summary>
     List<ItemStack> ReadStorableItems();
+
+    /// <summary>Items in an open storage that would not be kept if they were in the bags.</summary>
+    List<ItemStack> ReadJunk(IEnumerable<InventoryType> containers);
+
+    /// <summary>Remembers what came out of a desynthesis.</summary>
+    void LearnDesynthesis(ItemDef source, IReadOnlyList<(uint ItemId, int Quantity)> results);
 
     /// <summary>Keeps a stack unticked after the plugin moved it to another slot.</summary>
     void FollowMove(ItemStack stack, uint container, int slot);

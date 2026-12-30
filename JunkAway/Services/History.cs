@@ -1,5 +1,3 @@
-using System.IO;
-using System.Text.Json;
 using JunkAway.Core;
 
 namespace JunkAway.Services;
@@ -17,21 +15,13 @@ internal sealed class History
 {
     private const int MaxEntries = 1000;
 
-    private readonly string path;
-    private readonly List<HistoryEntry> entries = [];
+    private readonly JsonFile<List<HistoryEntry>> file;
+    private readonly List<HistoryEntry> entries;
 
     public History(string path)
     {
-        this.path = path;
-        try
-        {
-            if (File.Exists(path))
-                this.entries = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(path)) ?? [];
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
-        {
-            Svc.Log.Warning(ex, "Could not read the history, starting a new one");
-        }
+        this.file = new JsonFile<List<HistoryEntry>>(path);
+        this.entries = this.file.Load();
     }
 
     /// <summary>Newest last.</summary>
@@ -53,18 +43,5 @@ internal sealed class History
         this.Save();
     }
 
-    public void Save()
-    {
-        try
-        {
-            // In two steps, so that a crash in between cannot leave half a file behind.
-            var temporary = this.path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(this.entries));
-            File.Move(temporary, this.path, overwrite: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Svc.Log.Warning(ex, "Could not save the history");
-        }
-    }
+    public void Save() => this.file.Save(this.entries);
 }

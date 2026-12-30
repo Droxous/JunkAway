@@ -7,7 +7,7 @@ using JunkAway.Core;
 namespace JunkAway.UI;
 
 /// <summary>Every item with its verdict, and the buttons that act on them.</summary>
-internal sealed class CleanUpPage(IApp app, Widgets ui)
+internal sealed class CleanUpPage(IApp app, Widgets ui, RunBanner banner)
 {
     private enum Filter
     {
@@ -38,8 +38,7 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
     {
         this.DrawCards();
         ImGui.Dummy(ui.S(0, 2));
-        if (app.Run is { } run)
-            this.DrawRun(run);
+        banner.Draw();
         this.DrawToolbar();
         this.DrawTable();
         this.DrawConfirmation();
@@ -82,7 +81,9 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         this.DrawCard(CleanupAction.Discard, FontAwesomeIcon.TrashAlt, "Discard", width);
 
         // Only for gear, and not everyone uses them, so these stay away until there is something to do.
-        var extras = new[] { CleanupAction.Deliver, CleanupAction.Desynth }.Where(a => app.Verdicts.Any(v => v.Action == a)).ToList();
+        var extras = new[] { CleanupAction.Deliver, CleanupAction.Desynth, CleanupAction.Extract }
+            .Where(a => a == CleanupAction.Extract ? app.Extractable.Count > 0 : app.Verdicts.Any(v => v.Action == a))
+            .ToList();
         for (var i = 0; i < extras.Count; i++)
         {
             if (i > 0)
@@ -95,7 +96,7 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
     {
         var color = Theme.ForAction(action);
         var isDelivery = action == CleanupAction.Deliver;
-        var selected = app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).ToList();
+        var selected = action == CleanupAction.Extract ? app.Extractable : app.Verdicts.Where(v => v.Action == action && app.IsSelected(v)).ToList();
         var obstacle = app.WhyNot(action);
 
         using var id = ImRaii.PushId((int)action);
@@ -107,22 +108,29 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             return;
 
         ImGui.AlignTextToFramePadding();
-        ui.Icon(isDelivery ? FontAwesomeIcon.Medal : FontAwesomeIcon.Recycle, color);
+        ui.Icon(action switch
+        {
+            CleanupAction.Deliver => FontAwesomeIcon.Medal,
+            CleanupAction.Desynth => FontAwesomeIcon.Recycle,
+            _ => FontAwesomeIcon.Gem,
+        }, color);
 
-        // The amount says enough when there is little room.
-        if (!isDelivery || width > 480 * app.Scale)
+        // The amount and the button say enough when there is little room.
+        var label = action switch { CleanupAction.Deliver => "Grand Company", CleanupAction.Desynth => "Desynthesis", _ => "Materia" };
+        if (width > ((isDelivery ? 340 : 215) * app.Scale) + ImGui.CalcTextSize(label).X)
         {
             ImGui.SameLine();
-            Widgets.Text(isDelivery ? "Grand Company" : "Desynthesis", Theme.Muted);
+            Widgets.Text(label, Theme.Muted);
         }
 
-        if (isDelivery)
+        var buttonWidth = 150 * app.Scale;
+        var seals = $"{selected.Sum(v => v.Value):N0} seals";
+        if (isDelivery && width > buttonWidth + ImGui.CalcTextSize(seals).X + (64 * app.Scale))
         {
             ImGui.SameLine();
-            Widgets.Text($"{selected.Sum(v => v.Value):N0} seals", selected.Count > 0 ? Theme.Text : Theme.Faint);
+            Widgets.Text(seals, selected.Count > 0 ? Theme.Text : Theme.Faint);
         }
 
-        var buttonWidth = 160 * app.Scale;
         ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
         if (selected.Count == 0)
         {
@@ -136,9 +144,14 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
             return;
         }
 
-        if (ui.Button("start", FontAwesomeIcon.Play, isDelivery ? $"Deliver {selected.Count}" : $"Desynth {selected.Count}", color, width: buttonWidth, filled: true))
+        if (ui.Button("start", FontAwesomeIcon.Play, action switch { CleanupAction.Deliver => $"Deliver {selected.Count}", CleanupAction.Desynth => $"Desynth {selected.Count}", _ => $"Extract {selected.Count}" }, color, width: buttonWidth, filled: true))
             this.Begin(action);
-        ui.Tooltip(isDelivery ? "Hand gear in to your Grand Company for seals" : "Break gear down for materials");
+        ui.Tooltip(action switch
+        {
+            CleanupAction.Deliver => $"Hand gear in to your Grand Company for {seals}",
+            CleanupAction.Desynth => "Break gear down for materials",
+            _ => "Take the materia out of fully spiritbound gear in your bags and armoury chest. The gear stays with you and may be sold afterwards.",
+        });
     }
 
     /// <summary>Starts a run, or asks first where that is due.</summary>
@@ -251,54 +264,6 @@ internal sealed class CleanUpPage(IApp app, Widgets ui)
         _ when !Enum.GetValues<ItemKind>().Any(kind => app.Config.Cleanup.PolicyFor(kind).Discard) => "Switched off for all types",
         _ => "Nothing worthless found",
     };
-
-    private void DrawRun(RunView run)
-    {
-        var color = run.IsError ? Theme.Discard : run.IsRunning ? Theme.Accent : Theme.Market;
-        using var background = ImRaii.PushColor(ImGuiCol.ChildBg, Theme.Panel);
-        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(14, 10));
-        var height = ImGui.GetFrameHeight() + (32 * app.Scale);
-        using (var banner = ImRaii.Child("run", new Vector2(0, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar))
-        {
-            if (banner)
-            {
-                ImGui.AlignTextToFramePadding();
-                Widgets.Text(run.Practice ? $"{run.Title} (practice)" : run.Title, color);
-                ImGui.SameLine();
-                var summary = $"{run.Done} of {run.Total}";
-                if (run.Skipped > 0)
-                    summary += $", {run.Skipped} skipped";
-                if (run.Gil > 0)
-                    summary += $", {Widgets.Gil(run.Gil)}";
-                if (run.Seals > 0)
-                    summary += $", {run.Seals:N0} seals";
-                Widgets.Text(summary, Theme.Text);
-                ImGui.SameLine();
-
-                // Long messages end before the button and are complete in the tooltip.
-                var buttonLabel = run.IsRunning ? "Stop" : "Dismiss";
-                var buttonWidth = 100 * app.Scale;
-                var origin = ImGui.GetCursorScreenPos();
-                var room = ImGui.GetContentRegionAvail().X - buttonWidth - (12 * app.Scale);
-                ImGui.PushClipRect(origin, origin + new Vector2(Math.Max(0, room), ImGui.GetFrameHeight()), true);
-                Widgets.Text(run.Status, Theme.Muted);
-                ImGui.PopClipRect();
-                if (ImGui.CalcTextSize(run.Status).X > room)
-                    ui.Tooltip(run.Status);
-
-                ImGui.SameLine(ImGui.GetContentRegionMax().X - buttonWidth);
-                if (ui.Button("stop", run.IsRunning ? FontAwesomeIcon.Stop : FontAwesomeIcon.Check, buttonLabel, run.IsRunning ? Theme.Discard : null, width: buttonWidth))
-                {
-                    if (run.IsRunning)
-                        app.StopRun();
-                    else
-                        app.DismissRun();
-                }
-
-                ui.ProgressBar(run.Total == 0 ? 1 : (run.Done + run.Skipped) / (float)run.Total, color, 4);
-            }
-        }
-    }
 
     private void DrawToolbar()
     {

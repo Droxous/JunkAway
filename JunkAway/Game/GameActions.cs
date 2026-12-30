@@ -21,6 +21,7 @@ internal static unsafe class GameActions
     public const int RetainerMarketSlots = 20;
 
     // Values of the context menu entries registered by AgentRetainer.
+    private const ulong RetainerRetrieve = 0;
     private const ulong RetainerEntrust = 1;
     private const ulong RetainerPutUpForSale = 2;
     private const ulong RetainerEntrustQuantity = 4;
@@ -145,6 +146,53 @@ internal static unsafe class GameActions
         return result;
     }
 
+    /// <summary>Retainers that can be called. Empty until the game has been asked for them.</summary>
+    public static List<ulong> ReadAvailableRetainerIds()
+    {
+        var result = new List<ulong>();
+        var manager = RetainerManager.Instance();
+        if (manager == null || !manager->IsReady)
+            return result;
+
+        for (uint i = 0; i < manager->GetRetainerCount(); i++)
+        {
+            var retainer = manager->GetRetainerBySortedIndex(i);
+            if (retainer != null && retainer->RetainerId != 0 && retainer->Available)
+                result.Add(retainer->RetainerId);
+        }
+
+        return result;
+    }
+
+    /// <summary>The retainer that was called last.</summary>
+    public static (ulong Id, string Name, int Listings)? ActiveRetainer
+    {
+        get
+        {
+            var manager = RetainerManager.Instance();
+            var retainer = manager == null || !manager->IsReady ? null : manager->GetActiveRetainer();
+            return retainer == null || retainer->RetainerId == 0 ? null : (retainer->RetainerId, retainer->NameString, retainer->MarketItemCount);
+        }
+    }
+
+    /// <summary>What the open retainer has for sale, or null while that has not been loaded.</summary>
+    public static List<ListedItem>? ReadListings()
+    {
+        var container = InventoryManager.Instance()->GetInventoryContainer(InventoryType.RetainerMarket);
+        if (container == null || !container->IsLoaded)
+            return null;
+
+        var result = new List<ListedItem>();
+        for (var i = 0; i < container->Size; i++)
+        {
+            var item = container->GetInventorySlot(i);
+            if (item != null && item->ItemId != 0)
+                result.Add(new ListedItem(item->ItemId, item->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality), item->Quantity, RetainerMarketPrice(i)));
+        }
+
+        return result;
+    }
+
     public static HashSet<ulong> ReadOwnRetainerIds()
     {
         var ids = new HashSet<ulong>();
@@ -170,6 +218,10 @@ internal static unsafe class GameActions
     /// <summary>Gives a stack to the open retainer. When asking for a quantity, the game opens a window for it.</summary>
     public static void EntrustToRetainer(uint container, int slot, bool askQuantity) => AgentRetainer.Instance()->InventoryContextEvent.HandleCallback(
         (uint)slot, (InventoryType)container, 0, askQuantity ? RetainerEntrustQuantity : RetainerEntrust);
+
+    /// <summary>Takes a whole stack back from the open retainer. The game picks the slot.</summary>
+    public static void RetrieveFromRetainer(uint container, int slot) =>
+        AgentRetainer.Instance()->InventoryContextEvent.HandleCallback((uint)slot, (InventoryType)container, 0, RetainerRetrieve);
 
     private static ShopEventHandler* ActiveShop()
     {

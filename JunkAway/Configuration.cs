@@ -3,6 +3,24 @@ using JunkAway.Core;
 
 namespace JunkAway;
 
+/// <summary>What to do at a summoning bell, all in one go.</summary>
+public sealed class RoundParts
+{
+    public bool UpdatePrices { get; set; } = true;
+
+    public bool List { get; set; } = true;
+
+    public bool Sell { get; set; } = true;
+
+    public bool Store { get; set; } = true;
+
+    public bool IsEmpty => this is { UpdatePrices: false, List: false, Sell: false, Store: false };
+}
+
+/// <summary>How the last run of a kind went.</summary>
+/// <param name="Problem">Null when it worked.</param>
+public sealed record ActionCheck(DateTime Time, string Version, string? Problem);
+
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
@@ -35,6 +53,12 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>When storing duplicates, continue in a free slot once the existing stacks are full.</summary>
     public bool StoreStartsNewStacks { get; set; }
 
+    /// <summary>What a retainer round consists of.</summary>
+    public RoundParts Round { get; set; } = new();
+
+    /// <summary>Whether each kind of run has worked in the game so far.</summary>
+    public Dictionary<CleanupAction, ActionCheck> Checks { get; set; } = [];
+
     /// <summary>Pause between two actions, in milliseconds. A little random variation is added on top.</summary>
     public int ActionDelay { get; set; } = 350;
 
@@ -42,7 +66,7 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Practice is harmless. What cannot be bought back always deserves a second look.</summary>
     public bool AsksBefore(CleanupAction action) =>
-        !this.PracticeMode && (this.ConfirmRuns || action is not (CleanupAction.Vendor or CleanupAction.Market));
+        !this.PracticeMode && action != CleanupAction.Extract && (this.ConfirmRuns || action is not (CleanupAction.Vendor or CleanupAction.Market));
 
     /// <summary>Brings settings that an older version saved up to date. Returns false when there was nothing to do.</summary>
     public bool Upgrade()

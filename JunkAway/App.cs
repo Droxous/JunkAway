@@ -24,6 +24,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(0.4);
     private static readonly TimeSpan IdleScanInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan StorageInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AutoSellPatience = TimeSpan.FromSeconds(20);
 
     private static readonly Obstacle AnotherRun = new("Already running", "Another run is in progress");
@@ -33,6 +34,14 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private readonly AutoRetainer autoRetainer = new();
     private readonly InventoryReader reader;
     private readonly History history;
+    private readonly JsonFile<SalesLedger> ledgerFile;
+    private readonly JsonFile<DesynthYields> yieldsFile;
+    private readonly DesynthYields yields;
+    private readonly Dictionary<string, SeenStorage> seenStorages = [];
+    private bool storagesChanged;
+    private int judgedMarketVersion;
+    private DateTime lastJudgement;
+    private Dictionary<GearSlot, int> armouryFree = [];
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
     private readonly Dictionary<InventoryType, (uint, int)[]> previousOrder = [];
 
@@ -52,6 +61,16 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private Obstacle? deliverObstacle;
     private Obstacle? desynthObstacle;
     private Obstacle? storeObstacle;
+    private Obstacle? extractObstacle;
+    private Obstacle? bellObstacle;
+
+    /// <summary>The retainer whose listings are on screen, once they have been read.</summary>
+    private ulong watchedRetainer;
+    private DateTime? listingsOpenSince;
+    private DateTime lastLook;
+    private DateTime lastStorageLook;
+    private bool ledgerChanged;
+    private string? lastReport;
 
     public App()
     {
@@ -64,6 +83,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         this.reader = new InventoryReader(this.catalog, this.Config);
         this.history = new History(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "history.json"));
+        this.ledgerFile = new JsonFile<SalesLedger>(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "sales.json"));
+        this.Ledger = this.ledgerFile.Load();
+        this.yieldsFile = new JsonFile<DesynthYields>(Path.Combine(Svc.PluginInterface.GetPluginConfigDirectory(), "desynthesis.json"));
+        this.yields = this.yieldsFile.Load();
 
         Svc.Framework.Update += this.OnUpdate;
         Svc.GameInventory.InventoryChanged += this.OnInventoryChanged;
@@ -90,6 +113,18 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
     public IReadOnlyList<PlannedListing> Listings { get; private set; } = [];
 
+    public IReadOnlyList<Verdict> Extractable { get; private set; } = [];
+
+    public IReadOnlyList<StorageView> Storages { get; private set; } = [];
+
+    public SalesLedger Ledger { get; }
+
+    public ulong Character => Svc.PlayerState.ContentId;
+
+    public IReadOnlyList<Swap> Swaps { get; private set; } = [];
+
+    public int? FreeMarketSlots { get; private set; }
+
     public IReadOnlyDictionary<uint, JobInfo> Jobs { get; private set; } = new Dictionary<uint, JobInfo>();
 
     public IReadOnlyList<OrganizeSection> Sections { get; private set; } = [];
@@ -109,6 +144,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         Svc.ClientState.Logout -= this.OnLogout;
         Svc.ClientState.TerritoryChanged -= this.OnTerritoryChanged;
         this.EndRun("Plugin unloaded", isError: false, announce: false);
+        this.SaveLedger();
         this.autoRetainer.Dispose();
         this.market.Dispose();
     }
@@ -117,6 +153,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         Svc.PluginInterface.SavePluginConfig(this.Config);
         this.dirty = true;
+        this.storagesChanged = true;
         this.lastScan = DateTime.MinValue;
     }
 
@@ -156,6 +193,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             CleanupAction.Market => this.marketObstacle,
             CleanupAction.Deliver => this.deliverObstacle,
             CleanupAction.Desynth => this.desynthObstacle,
+            CleanupAction.Extract => this.extractObstacle,
             _ => this.discardObstacle,
         };
     }
@@ -165,20 +203,88 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         if (!this.IsReady || this.WhyNot(action) is not null)
             return;
 
-        var targets = this.Verdicts.Where(v => v.Action == action && this.IsSelected(v)).ToList();
+        this.Start(action, this.TargetsOf(action), this.Listings);
+    }
+
+    private List<Verdict> TargetsOf(CleanupAction action) => action == CleanupAction.Extract
+        ? this.Extractable.ToList()
+        : this.Verdicts.Where(v => v.Action == action && this.IsSelected(v)).ToList();
+
+    private void Start(CleanupAction action, IReadOnlyList<Verdict> targets, IReadOnlyList<PlannedListing> listings)
+    {
         if (targets.Count == 0)
             return;
 
         this.StartRun(action switch
         {
             CleanupAction.Vendor => new VendorRunner(this, targets),
-            CleanupAction.Market => new MarketRunner(this, this.Listings),
+            CleanupAction.Market => new MarketRunner(this, listings),
+            CleanupAction.Extract => new ExtractRunner(this, targets),
             CleanupAction.Discard => new DiscardRunner(this, targets),
             CleanupAction.Deliver => new DeliveryRunner(this, targets),
             CleanupAction.Desynth => new DesynthRunner(this, targets),
             _ => throw new ArgumentOutOfRangeException(nameof(action)),
         });
     }
+
+    public Verdict? TestTarget(CleanupAction action)
+    {
+        // Parts of a stack need more steps, so whole ones make for the plainest test.
+        var targets = this.TargetsOf(action).OrderBy(v => v.Reserved > 0).ThenBy(v => v.Value);
+        return action == CleanupAction.Market
+            ? targets.FirstOrDefault(v => this.Listings.Any(l => l.Verdict.Stack == v.Stack))
+            : targets.FirstOrDefault();
+    }
+
+    public Obstacle? WhyNotTest(CleanupAction action) => this.Config.PracticeMode
+        ? new Obstacle("Practice mode is on", "Switch practice mode off first. A test that touches nothing would not prove anything.")
+        : this.WhyNot(action);
+
+    public void Test(CleanupAction action, Verdict target)
+    {
+        if (this.IsReady && this.WhyNotTest(action) is null)
+            this.Start(action, [target], this.Listings.Where(l => l.Verdict.Stack == target.Stack).Take(1).ToList());
+    }
+
+    public string? Report => this.lastReport;
+
+    public Obstacle? WhyNotRound
+    {
+        get
+        {
+            if (this.runner is not null)
+                return AnotherRun;
+            var parts = this.Config.Round;
+            if (parts.IsEmpty)
+                return new Obstacle("Nothing chosen", "Choose at least one thing to do");
+            if (!this.Config.PracticeMode || parts.UpdatePrices)
+                return this.bellObstacle;
+            return parts is { List: false, Sell: false } ? new Obstacle("Nothing to practice", "Storing duplicates cannot be practiced") : null;
+        }
+    }
+
+    public void StartRound()
+    {
+        if (!this.IsReady || this.WhyNotRound is not null)
+            return;
+
+        this.Refresh();
+        this.StartRun(new RoundRunner(this, this.Config.Round, this.TargetsOf(CleanupAction.Vendor), this.Listings, this.Config.StoreStartsNewStacks));
+    }
+
+    public Obstacle? WhyNotFetch => this.runner is not null ? AnotherRun : this.storeObstacle;
+
+    public void FetchJunk()
+    {
+        if (!this.IsReady || this.WhyNotFetch is not null)
+            return;
+
+        this.Refresh();
+        this.StartRun(new FetchRunner(this));
+    }
+
+    public SpacePlan PlanSpace(int slots) => SpacePlanner.Plan(
+        slots, this.Verdicts, this.armouryFree, this.Storages, this.Config.Cleanup.Rules, this.Config.StoreStartsNewStacks, this.IsSelected);
 
     public string? WhyNotUpdatePrices => this.runner is not null ? AnotherRun.Detail : this.marketObstacle?.Detail;
 
@@ -222,6 +328,15 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         // The order depends on the jobs, which are unknown until the first scan.
         this.Refresh();
         this.StartRun(new TidyRunner(this, this.Config.MergeStacksBeforeOrganizing, stowGear));
+    }
+
+    public void MakeRoom(bool stowGear)
+    {
+        if (!this.IsReady || this.runner is not null)
+            return;
+
+        this.Refresh();
+        this.StartRun(new TidyRunner(this, mergeStacks: true, stowGear, arrange: false));
     }
 
     public void UndoOrganize()
@@ -306,6 +421,22 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         var context = this.CreateContext();
         return this.ReadMovableItems().Where(s => this.Evaluate(s, context).Action == CleanupAction.Keep).ToList();
+    }
+
+    public List<ItemStack> ReadJunk(IEnumerable<InventoryType> containers)
+    {
+        var context = this.CreateContext();
+        return this.reader.Read(containers).Where(s => this.EvaluateStored(s, context).Action != CleanupAction.Keep).ToList();
+    }
+
+    public void LearnDesynthesis(ItemDef source, IReadOnlyList<(uint ItemId, int Quantity)> results)
+    {
+        // Something always comes out, so nothing means that it could not be seen.
+        if (results.Count == 0)
+            return;
+
+        this.yields.Record(source, results);
+        this.yieldsFile.Save(this.yields);
     }
 
     public List<ItemStack> ReadMovableItems()
@@ -408,10 +539,38 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         CanDeliver = GrandCompany.CanDeliver,
         DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
+        DesynthValue = def => this.yields.Estimate(def, this.MaterialValue),
     };
 
     private Verdict Evaluate(ItemStack stack, AdvisorContext context) =>
         Advisor.Evaluate(stack, this.market.Get(stack.Def.Id), this.Config.Cleanup, context);
+
+    /// <summary>That can be thousands of items, too many to go through again after every single move.</summary>
+    private void JudgeStorages(AdvisorContext context)
+    {
+        if (!this.storagesChanged && this.judgedMarketVersion == this.market.Version && DateTime.UtcNow - this.lastJudgement < StorageInterval)
+            return;
+
+        this.storagesChanged = false;
+        this.judgedMarketVersion = this.market.Version;
+        this.lastJudgement = DateTime.UtcNow;
+        this.Storages = this.seenStorages.Values
+            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(s => new StorageView(s.Name, s.Size, s.IsOpen, s.Items.Select(i => this.EvaluateStored(i, context)).ToList()))
+            .ToList();
+    }
+
+    private double? MaterialValue(uint itemId) =>
+        this.catalog.Get(itemId) is { } def ? PriceAdvisor.MaterialValue(def, this.market.Get(itemId), this.Config.Cleanup.Market) : 0;
+
+    /// <summary>What the player wants to keep some of is best left alone where it is.</summary>
+    private Verdict EvaluateStored(ItemStack stack, AdvisorContext context)
+    {
+        var verdict = this.Evaluate(stack, context);
+        return verdict.Action != CleanupAction.Keep && this.Config.Cleanup.Rules.AmountToKeep(stack.Def.Id) > 0
+            ? verdict with { Action = CleanupAction.Keep, Reason = "You want to keep some of these" }
+            : verdict;
+    }
 
     private void MarkDirty()
     {
@@ -434,6 +593,13 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             .Select(s => this.Evaluate(s, context))
             .ToList();
         this.Verdicts = Advisor.Reserve(verdicts, this.Config.Cleanup.Rules);
+        this.Extractable = !Extraction.IsUnlocked
+            ? []
+            : stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
+        this.JudgeStorages(context);
+        this.armouryFree = Enum.GetValues<GearSlot>()
+            .Where(slot => InventoryReader.ArmourySectionOf(slot) is not null)
+            .ToDictionary(slot => slot, slot => InventoryReader.FreeSlots([InventoryReader.ArmourySectionOf(slot)!.Value]).Count);
         this.deselected.IntersectWith(stacks.Select(KeyOf));
         this.PlanListings();
         this.RequestPrices(force: false);
@@ -449,14 +615,117 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.Sections = sections;
     }
 
-    private void PlanListings() =>
-        this.Listings = MarketPlanner.Plan(this.Verdicts.Where(this.IsSelected), this.Config.Cleanup.Market);
+    private void PlanListings()
+    {
+        var settings = this.Config.Cleanup.Market;
+        this.Listings = MarketPlanner.Plan(this.Verdicts.Where(this.IsSelected), settings);
+
+        // Until every retainer has been looked at, nobody knows how many slots are free.
+        var character = this.Character;
+        this.Swaps = (this.FreeMarketSlots = this.Ledger.FreeSlots(character, GameActions.ReadAvailableRetainerIds())) is { } free
+            ? SwapAdvisor.Suggest(this.Ledger.Retainers.Values.Where(r => r.Owner == character), this.Listings, free, this.market.Get, settings)
+            : [];
+    }
 
     /// <summary>Retainers only sell on the home world, so that is the one market whose prices matter.</summary>
     private void RequestPrices(bool force) => this.market.Request(
         Svc.PlayerState.HomeWorld.RowId,
-        this.Verdicts.Where(v => v.Stack.Def.Marketable).Select(v => v.Stack.Def.Id),
+        this.Verdicts
+            .Concat(this.Storages.SelectMany(s => s.Items))
+            .Select(v => v.Stack.Def.Id)
+            .Concat(this.Ledger.Retainers.Values.Where(r => r.Owner == this.Character).SelectMany(r => r.Items).Select(i => i.ItemId))
+            .Concat(this.Config.Cleanup.Policies.Values.Any(p => p.Desynth) ? this.yields.Materials : [])
+            .Where(id => this.catalog.Get(id) is { Marketable: true }),
         force);
+
+    /// <summary>Keeps track of what the retainers have for sale while the player, or a run, has their listings open.</summary>
+    private void UpdateLedger()
+    {
+        var now = DateTime.UtcNow;
+        if (!GameUi.IsOpen("RetainerSellList"))
+        {
+            this.watchedRetainer = 0;
+            this.listingsOpenSince = null;
+            this.SaveLedger();
+            return;
+        }
+
+        // Right after the window opens, some of it may still be on its way.
+        this.listingsOpenSince ??= now;
+        if (now - this.listingsOpenSince < TimeSpan.FromSeconds(0.3) || now - this.lastLook < TimeSpan.FromSeconds(0.2))
+            return;
+
+        this.lastLook = now;
+        if (GameActions.ActiveRetainer is not { } retainer || GameActions.ReadListings() is not { } listings || listings.Any(l => l.UnitPrice <= 0))
+            return;
+
+        var stillOpen = this.watchedRetainer == retainer.Id;
+        if (!stillOpen && listings.Count != retainer.Listings)
+            return;
+
+        this.watchedRetainer = retainer.Id;
+        if (this.Ledger.Observe(retainer.Id, retainer.Name, this.Character, listings, now, stillOpen))
+        {
+            this.ledgerChanged = true;
+            this.dirty = true;
+        }
+    }
+
+    private void SaveLedger()
+    {
+        if (!this.ledgerChanged)
+            return;
+
+        this.ledgerChanged = false;
+        this.ledgerFile.Save(this.Ledger);
+    }
+
+    /// <summary>Remembers what is in an open storage, as the game forgets it when the window closes.</summary>
+    private void UpdateStorages()
+    {
+        var now = DateTime.UtcNow;
+        if (now - this.lastStorageLook < TimeSpan.FromSeconds(1))
+            return;
+        this.lastStorageLook = now;
+
+        (string? Key, string Name, IReadOnlyList<InventoryType> Containers) open = StorageAccess.IsRetainerOpen && GameActions.ActiveRetainer is { } retainer
+            ? (retainer.Id.ToString(), retainer.Name, StorageAccess.RetainerPages)
+            : StorageAccess.IsSaddlebagOpen ? ("saddlebag", "Saddlebag", StorageAccess.Saddlebags) : (null, string.Empty, []);
+        foreach (var (key, seen) in this.seenStorages)
+        {
+            if (seen.IsOpen != (key == open.Key))
+            {
+                seen.IsOpen = key == open.Key;
+                this.dirty = this.storagesChanged = true;
+            }
+        }
+
+        if (open.Key is null || !StorageAccess.IsLoaded(open.Containers))
+            return;
+
+        var items = this.reader.Read(open.Containers);
+        if (this.seenStorages.TryGetValue(open.Key, out var known) && known.Items.SequenceEqual(items, SameSlot.Instance))
+            return;
+
+        this.seenStorages[open.Key] = new SeenStorage(open.Name, open.Containers.Sum(InventoryReader.SizeOf), items) { IsOpen = true };
+        this.dirty = this.storagesChanged = true;
+    }
+
+    private sealed record SeenStorage(string Name, int Size, List<ItemStack> Items)
+    {
+        public bool IsOpen { get; set; }
+    }
+
+    private sealed class SameSlot : IEqualityComparer<ItemStack>
+    {
+        public static readonly SameSlot Instance = new();
+
+        public bool Equals(ItemStack? a, ItemStack? b) => GetKey(a).Equals(GetKey(b));
+
+        public int GetHashCode(ItemStack stack) => GetKey(stack).GetHashCode();
+
+        private static (uint?, int?, uint?, int?) GetKey(ItemStack? stack) => (stack?.Container, stack?.Slot, stack?.RuleKey, stack?.Quantity);
+    }
 
     private void OnUpdate(IFramework framework)
     {
@@ -468,6 +737,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         }
 
         this.UpdateObstacles();
+        this.UpdateLedger();
+        this.UpdateStorages();
         this.UpdateAutomation();
         this.UpdateRun();
 
@@ -497,6 +768,12 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.desynthObstacle = busy ?? (Desynthesis.IsBlocked
             ? new Obstacle("Not possible right now", "Not possible while your character is busy or mounted")
             : null);
+        this.extractObstacle = busy ?? (Desynthesis.IsBlocked
+            ? new Obstacle("Not possible right now", "Not possible while your character is busy or mounted")
+            : null);
+        this.bellObstacle = busy ?? (GameUi.IsOpen("RetainerList")
+            ? null
+            : new Obstacle("Open a summoning bell", "Use a summoning bell first, so that the list of your retainers is open"));
         this.storeObstacle = busy ?? (StorageAccess.IsRetainerOpen || StorageAccess.IsSaddlebagOpen || GameUi.IsOpen("RetainerList")
             ? null
             : new Obstacle("Open your saddlebag", "Open your saddlebag, a retainer's inventory or a summoning bell first"));
@@ -602,6 +879,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         }
 
         this.ShowRun(message ?? ended.Outcome ?? "Finished", isRunning: false, isError);
+        this.lastReport = this.CreateReport(ended, message);
+        this.RememberResult(ended, message, isError);
         this.steps?.Dispose();
         (ended as IDisposable)?.Dispose();
         this.steps = null;
@@ -612,8 +891,40 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         if (announce && ended is not TidyRunner)
             Announce(this.Run!, message ?? ended.Outcome);
-        if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner or DeliveryRunner or DesynthRunner))
+        if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner or DeliveryRunner or DesynthRunner or RoundRunner))
             this.Organize(stowGear: false);
+    }
+
+    private static string VersionText => typeof(App).Assembly.GetName().Version?.ToString(3) ?? "?";
+
+    /// <summary>Everything needed to find out what went wrong, and nothing that tells who the player is.</summary>
+    private string CreateReport(Runner run, string? message)
+    {
+        var lines = new List<string>
+        {
+            $"JunkAway {VersionText}, game language {Svc.ClientState.ClientLanguage}",
+            $"{run.Title}: {run.Done} done, {run.Skipped} skipped of {run.Total}{(run.Practice && run.HonorsPracticeMode ? " (practice)" : string.Empty)}",
+            $"Result: {message ?? run.Outcome ?? "finished"}",
+        };
+        lines.AddRange(run.Log);
+        lines.Add($"Open windows at the end: {string.Join(", ", GameUi.VisibleWindows())}");
+
+        var report = string.Join(Environment.NewLine, lines);
+        var names = GameActions.ReadRetainers().Select(r => r.Name).Concat(this.Ledger.Retainers.Values.Select(r => r.Name));
+        foreach (var name in names.Where(n => n.Length > 0).Distinct())
+            report = report.Replace(name, "[retainer]", StringComparison.Ordinal);
+        return report;
+    }
+
+    /// <summary>Notes whether a kind of run works in the game, which the test page then shows.</summary>
+    private void RememberResult(Runner run, string? message, bool isError)
+    {
+        if (run.Action is not { } action || run.Practice || (run.Done == 0 && !isError && run.Skipped == 0))
+            return;
+
+        var problem = run.Done > 0 ? null : isError ? message : "The item was skipped";
+        this.Config.Checks[action] = new ActionCheck(DateTime.Now, VersionText, problem);
+        Svc.PluginInterface.SavePluginConfig(this.Config);
     }
 
     private static void Announce(RunView run, string? message)
@@ -646,6 +957,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         this.Verdicts = [];
         this.Listings = [];
         this.Sections = [];
+        this.Extractable = [];
+        this.Storages = [];
+        this.Swaps = [];
+        this.FreeMarketSlots = null;
+        this.seenStorages.Clear();
         this.previousOrder.Clear();
         this.deselected.Clear();
         this.organizeAt = null;

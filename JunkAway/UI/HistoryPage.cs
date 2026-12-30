@@ -16,25 +16,26 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
         var entries = app.History.Where(e => this.showPractice || !e.Practice).ToList();
         var real = app.History.Where(e => !e.Practice).ToList();
 
-        this.DrawTotal("Earned at vendors", Widgets.Gil(Sum(real, CleanupAction.Vendor)), Theme.Vendor);
+        ui.Total("Earned at vendors", Widgets.Gil(Sum(real, CleanupAction.Vendor)), Theme.Vendor);
         ImGui.SameLine(0, 44 * app.Scale);
-        this.DrawTotal("Listed on the market", Widgets.Gil(Sum(real, CleanupAction.Market)), Theme.Market);
+        ui.Total("Sold on the market", Widgets.Gil(app.Ledger.Sales.Sum(s => PriceAdvisor.Net(s.UnitPrice, s.Quantity, app.Config.Cleanup.Market))), Theme.Market);
+        ui.Tooltip("What your retainers have really sold, after tax. The market page has the details.");
         ImGui.SameLine(0, 44 * app.Scale);
         var seals = Sum(real, CleanupAction.Deliver);
         if (seals > 0)
         {
-            this.DrawTotal("Handed in", $"{seals:N0} seals", Theme.Deliver);
+            ui.Total("Handed in", $"{seals:N0} seals", Theme.Deliver);
             ImGui.SameLine(0, 44 * app.Scale);
         }
 
         var desynthesized = real.Count(e => e.Action == CleanupAction.Desynth);
         if (desynthesized > 0)
         {
-            this.DrawTotal("Desynthesized", $"{desynthesized:N0} items", Theme.Desynth);
+            ui.Total("Desynthesized", $"{desynthesized:N0} items", Theme.Desynth);
             ImGui.SameLine(0, 44 * app.Scale);
         }
 
-        this.DrawTotal("Discarded", $"{real.Count(e => e.Action == CleanupAction.Discard)} stacks", Theme.Discard);
+        ui.Total("Discarded", $"{real.Count(e => e.Action == CleanupAction.Discard)} stacks", Theme.Discard);
         ImGui.Dummy(ui.S(0, 2));
 
         ui.Toggle("Show practice runs", this.showPractice, value => this.showPractice = value);
@@ -54,15 +55,6 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
     }
 
     private static long Sum(List<HistoryEntry> entries, CleanupAction action) => entries.Where(e => e.Action == action && !e.IsPriceChange).Sum(e => e.Gil);
-
-    private void DrawTotal(string label, string value, Vector4 color)
-    {
-        using var group = ImRaii.Group();
-        Widgets.Text(label, Theme.Muted);
-        ImGui.SetWindowFontScale(1.45f);
-        Widgets.Text(value, color);
-        ImGui.SetWindowFontScale(1f);
-    }
 
     private void DrawClearPopup()
     {
@@ -119,6 +111,7 @@ internal sealed class HistoryPage(IApp app, Widgets ui)
                     CleanupAction.Market => "Listed on market",
                     CleanupAction.Deliver => "Handed in for seals",
                     CleanupAction.Desynth => "Desynthesized",
+                    CleanupAction.Extract => "Materia extracted",
                     _ => "Discarded",
                 };
                 Widgets.Text(entry.Practice ? $"{action} (practice)" : action, entry.Practice ? Theme.Faint : Theme.ForAction(entry.Action));

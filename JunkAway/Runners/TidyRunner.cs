@@ -5,7 +5,7 @@ using JunkAway.Game;
 namespace JunkAway.Runners;
 
 /// <summary>Combines partial stacks, optionally moves loose gear to the armoury chest, then applies the configured order.</summary>
-internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGear) : Runner(host, "Organizing")
+internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGear, bool arrange = true) : Runner(host, arrange ? "Organizing" : "Making room")
 {
     /// <summary>Upper bound for a full inventory, in case the game keeps refusing a move without an error.</summary>
     private const int MaxMoves = 280;
@@ -41,8 +41,12 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
             yield return this.Pause;
         }
 
-        this.Status = "Sorting";
-        this.Done += this.Host.ApplyOrder();
+        if (arrange)
+        {
+            this.Status = "Sorting";
+            this.Done += this.Host.ApplyOrder();
+        }
+
         this.Total = this.Done;
     }
 

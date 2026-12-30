@@ -5,29 +5,20 @@ using JunkAway.Game;
 namespace JunkAway.Runners;
 
 /// <summary>Moves items onto the stacks that a retainer or the saddlebag already has of them.</summary>
-internal sealed class StorageRunner(IRunnerHost host, bool startStacks) : RetainerRunner(host, "Storing duplicates")
+internal sealed class StorageRunner(IRunnerHost host, bool startStacks, bool onlyRetainers = false) : RetainerRunner(host, "Storing duplicates")
 {
-    /// <summary>"Entrust or withdraw items." in the Addon sheet.</summary>
-    private const uint EntrustItemsText = 2378;
-
     /// <summary>Upper bound per storage, in case the game keeps refusing a move without an error.</summary>
     private const int MaxMoves = 280;
 
-    private readonly bool useSaddlebag = StorageAccess.IsSaddlebagOpen && !StorageAccess.IsRetainerOpen;
+    private readonly bool useSaddlebag = !onlyRetainers && StorageAccess.IsSaddlebagOpen && !StorageAccess.IsRetainerOpen;
 
     public override bool HonorsPracticeMode => false;
 
     public override bool UsesRetainers => !this.useSaddlebag;
 
-    protected override bool HasMoreWork => true;
+    protected override Station Main => Storage(this.WorkOnOpenRetainer);
 
-    protected override uint MenuEntry => EntrustItemsText;
-
-    protected override bool IsWorkWindowOpen => StorageAccess.IsRetainerOpen;
-
-    protected override void CloseWorkWindow() => StorageAccess.CloseRetainer();
-
-    protected override bool CanUse(int listings) => true;
+    protected override IEnumerable<Station> StationsFor(int listings) => [this.Main];
 
     public override IEnumerable<float> Execute()
     {
@@ -44,7 +35,7 @@ internal sealed class StorageRunner(IRunnerHost host, bool startStacks) : Retain
             GameUi.Close("InputNumeric");
     }
 
-    protected override IEnumerable<float> WorkOnOpenRetainer() => this.Store(StorageAccess.RetainerPages, () => StorageAccess.IsRetainerOpen);
+    public override IEnumerable<float> WorkOnOpenRetainer() => this.Store(StorageAccess.RetainerPages, () => StorageAccess.IsRetainerOpen);
 
     private IEnumerable<float> Store(IReadOnlyList<InventoryType> containers, Func<bool> isOpen)
     {

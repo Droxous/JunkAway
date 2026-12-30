@@ -16,19 +16,20 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
 
     public override bool ActsInPractice => true;
 
-    protected override bool HasMoreWork => true;
+    protected override Station Main => Sales(this.WorkOnOpenRetainer);
 
-    protected override bool CanUse(int listings) => listings > 0;
+    protected override IEnumerable<Station> StationsFor(int listings) => listings > 0 ? [this.Main] : [];
 
-    public override IEnumerable<float> Execute()
+    public override IEnumerable<float> Execute() => this.WorkOnRetainers();
+
+    public override string? Outcome => this.unchanged switch
     {
-        foreach (var wait in this.WorkOnRetainers())
-            yield return wait;
-        if (this.unchanged > 0)
-            this.Outcome = this.unchanged == 1 ? "1 price was fine already" : $"{this.unchanged} prices were fine already";
-    }
+        0 => null,
+        1 => "1 price was fine already",
+        _ => $"{this.unchanged} prices were fine already",
+    };
 
-    protected override IEnumerable<float> WorkOnOpenRetainer()
+    public override IEnumerable<float> WorkOnOpenRetainer()
     {
         // The contents arrive a moment after the window does.
         foreach (var wait in WaitFor(() => GameActions.ReadSalesList().Count > 0, 3))
@@ -83,7 +84,7 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
         bool IsRightItem() => GameActions.PendingListing is var p && p.Container == stack.Container && p.Slot == stack.Slot;
         if (!GameUi.IsOpen(PriceWindow) || !IsRightItem())
         {
-            Svc.Log.Warning($"Wanted to adjust {(stack.Container, stack.Slot)}, but the game has {GameActions.PendingListing}");
+            this.Note($"Wanted to adjust {(stack.Container, stack.Slot)}, but the game has {GameActions.PendingListing}");
             foreach (var wait in CancelPriceWindow())
                 yield return wait;
             this.Fail(stack, "the price window did not open for it");
@@ -101,10 +102,11 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
         }
 
         var cleanup = this.Host.Config.Cleanup;
-        var decision = Repricer.Decide(stack, current, live, this.Host.GetQuote(stack.Def.Id), cleanup.Rules.Find(stack.Def.Id, stack.IsHq), cleanup.Market);
+        var rule = cleanup.Rules.IsLocked(stack) ? new ItemRule { Action = RuleAction.Lock } : cleanup.Rules.Find(stack.Def.Id, stack.IsHq);
+        var decision = Repricer.Decide(stack, current, live, this.Host.GetQuote(stack.Def.Id), rule, cleanup.Market);
         if (decision.NewPrice is not { } price)
         {
-            Svc.Log.Information($"Kept {stack.Def.Name} at {current:N0}: {decision.Reason}");
+            this.Note($"Kept {stack.Def.Name} at {current:N0}: {decision.Reason}");
             this.unchanged++;
             this.Done++;
             foreach (var wait in CancelPriceWindow())

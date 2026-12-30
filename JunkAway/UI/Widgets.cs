@@ -59,6 +59,16 @@ internal sealed class Widgets(IApp app)
         ImGui.Dummy(this.S(0, 1));
     }
 
+    /// <summary>A large number with its meaning above.</summary>
+    public void Total(string label, string value, Vector4 color)
+    {
+        using var group = ImRaii.Group();
+        Text(label, Theme.Muted);
+        ImGui.SetWindowFontScale(1.45f);
+        Text(value, color);
+        ImGui.SetWindowFontScale(1f);
+    }
+
     /// <summary>Shows a tooltip for the previous item, even if that is disabled.</summary>
     public void Tooltip(string text)
     {
@@ -198,7 +208,7 @@ internal sealed class Widgets(IApp app)
         var width = height * 1.8f;
         var origin = ImGui.GetCursorScreenPos();
         var textSize = ImGui.CalcTextSize(label);
-        var clicked = ImGui.InvisibleButton($"##toggle{label}", new Vector2(width + (10 * this.Scale) + textSize.X, height));
+        var clicked = ImGui.InvisibleButton($"##toggle{label}", new Vector2(width + (label.Length > 0 ? (10 * this.Scale) + textSize.X : 0), height));
         var hovered = ImGui.IsItemHovered();
         if (help is not null)
             this.Tooltip(help);

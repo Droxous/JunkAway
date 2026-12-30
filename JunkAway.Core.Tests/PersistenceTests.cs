@@ -25,6 +25,18 @@ public class PersistenceTests
     }
 
     [Fact]
+    public void GroupRulesSurviveWithoutMultiplying()
+    {
+        var settings = new CleanupSettings { LevelingRange = 0, DesynthWhenWorthIt = false };
+        settings.Rules.Groups.Add(new GroupRule { Action = RuleAction.Deliver, OnlyGear = true, Rarity = 2, MaxItemLevel = 600 });
+        settings.Rules.Groups.Add(new GroupRule { Action = RuleAction.Lock, Enabled = false, Kind = ItemKind.Food, Name = "map", Hq = false });
+        var loaded = RoundTrip(RoundTrip(settings));
+        Assert.Equal(2, loaded.Rules.Groups.Count);
+        Assert.All(settings.Rules.Groups.Zip(loaded.Rules.Groups), pair => Assert.True(pair.First.IsSameAs(pair.Second) && pair.First.Enabled == pair.Second.Enabled));
+        Assert.Equal((0, false), (loaded.LevelingRange, loaded.DesynthWhenWorthIt));
+    }
+
+    [Fact]
     public void LocksSurvive()
     {
         var settings = new CleanupSettings();

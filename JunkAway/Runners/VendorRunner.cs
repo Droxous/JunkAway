@@ -15,6 +15,8 @@ internal sealed class VendorRunner : Runner
         this.Total = targets.Count;
     }
 
+    public override CleanupAction? Action => CleanupAction.Vendor;
+
     public override IEnumerable<float> Execute()
     {
         foreach (var target in this.targets)

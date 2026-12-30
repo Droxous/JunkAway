@@ -144,6 +144,21 @@ public static class PriceAdvisor
             ? Net((long)Math.Min(price, MaxUnitPrice), stack.Quantity, settings)
             : null;
 
+    /// <summary>What one unit of a material brings, at a vendor or on the market if it sells there. Null while its price is unknown.</summary>
+    public static double? MaterialValue(ItemDef def, MarketQuote? quote, MarketSettings settings)
+    {
+        if (!def.Marketable)
+            return def.VendorPrice;
+        if (quote is not { IsKnown: true })
+            return null;
+
+        var quality = quote.Nq;
+        var price = Math.Min(quality.MinListing ?? double.MaxValue, HomePrice(quality) ?? double.MaxValue);
+        return quality.DailySales < settings.MinimumDailySales || price == double.MaxValue
+            ? def.VendorPrice
+            : Math.Max(def.VendorPrice, price * (100 - Math.Clamp(settings.TaxPercent, 0, 100)) / 100);
+    }
+
     /// <summary>Payout after tax.</summary>
     public static long Net(long unitPrice, int quantity, MarketSettings settings) =>
         unitPrice * quantity * (100 - Math.Clamp(settings.TaxPercent, 0, 100)) / 100;

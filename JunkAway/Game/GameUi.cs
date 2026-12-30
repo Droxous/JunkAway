@@ -167,6 +167,27 @@ internal static unsafe class GameUi
 
     public static void DeclinePrompt() => Send("SelectYesno", 1);
 
+    /// <summary>Names of all visible windows, for reports about something that went wrong.</summary>
+    public static List<string> VisibleWindows()
+    {
+        var names = new List<string>();
+        var manager = RaptureAtkUnitManager.Instance();
+        if (manager == null)
+            return names;
+
+        ref var units = ref manager->AllLoadedUnitsList;
+        for (var i = 0; i < units.Count; i++)
+        {
+            var addon = units.Entries[i].Value;
+
+            // Names that start like this belong to the permanent interface.
+            if (addon != null && addon->IsVisible && addon->NameString is var name && !name.StartsWith('_'))
+                names.Add(name);
+        }
+
+        return names;
+    }
+
     /// <summary>True while the character is in a state in which inventory actions must not be attempted.</summary>
     public static bool IsBusy =>
         Svc.Condition[ConditionFlag.InCombat]

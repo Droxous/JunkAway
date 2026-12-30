@@ -21,14 +21,19 @@ internal abstract class RetainerRunner : Runner, IDisposable
     /// <summary>"Sell items in your inventory on the market." in the Addon sheet.</summary>
     private const uint SellFromInventoryText = 2380;
 
+    /// <summary>"Entrust or withdraw items." in the Addon sheet.</summary>
+    private const uint EntrustItemsText = 2378;
+
     private const int SearchAttempts = 2;
 
     /// <summary>The market board refuses searches that follow each other too quickly.</summary>
     private static readonly TimeSpan SearchCooldown = TimeSpan.FromSeconds(2);
 
+    /// <summary>Shared, as the market board does not care which part of a round is asking.</summary>
+    private static DateTime lastSearch = DateTime.MinValue;
+
     private readonly Dictionary<uint, List<LiveListing>> liveListings = [];
-    private HashSet<ulong> ownRetainers = [];
-    private DateTime lastSearch = DateTime.MinValue;
+    private HashSet<ulong>? ownRetainers;
     private uint searchedItem;
     private DateTime lastOffering;
 
@@ -37,7 +42,7 @@ internal abstract class RetainerRunner : Runner, IDisposable
 
     public override bool UsesRetainers => true;
 
-    public void Dispose() => Svc.MarketBoard.OfferingsReceived -= this.OnOfferings;
+    public virtual void Dispose() => Svc.MarketBoard.OfferingsReceived -= this.OnOfferings;
 
     public override void CleanUp()
     {
@@ -46,43 +51,53 @@ internal abstract class RetainerRunner : Runner, IDisposable
     }
 
     /// <summary>True as long as calling another retainer makes sense.</summary>
-    protected abstract bool HasMoreWork { get; }
+    protected virtual bool HasMoreWork => true;
 
-    protected abstract bool CanUse(int listings);
+    /// <summary>The windows to open for a retainer with that many listings. Nobody gets called for nothing.</summary>
+    protected abstract IEnumerable<Station> StationsFor(int listings);
 
-    protected abstract IEnumerable<float> WorkOnOpenRetainer();
+    /// <summary>Where the work happens when a retainer's window is open already.</summary>
+    protected abstract Station Main { get; }
 
-    /// <summary>The entry of the retainer's menu that leads to the work, as a row of the Addon sheet.</summary>
-    protected virtual uint MenuEntry => SellFromInventoryText;
+    /// <summary>What this run does in the window that it needs.</summary>
+    public abstract IEnumerable<float> WorkOnOpenRetainer();
 
-    protected virtual bool IsWorkWindowOpen => GameUi.IsOpen(SalesWindow);
+    protected static Station Sales(Func<IEnumerable<float>> work) =>
+        new(SellFromInventoryText, () => GameUi.IsOpen(SalesWindow), () => GameUi.Close(SalesWindow), work);
 
-    protected virtual void CloseWorkWindow() => GameUi.Close(SalesWindow);
+    protected static Station Storage(Func<IEnumerable<float>> work) =>
+        new(EntrustItemsText, () => StorageAccess.IsRetainerOpen, StorageAccess.CloseRetainer, work);
 
     protected IEnumerable<float> WorkOnRetainers()
     {
-        this.ownRetainers = GameActions.ReadOwnRetainerIds();
-        if (this.IsWorkWindowOpen)
+        if (this.Main.IsOpen())
         {
-            foreach (var wait in this.WorkOnOpenRetainer())
+            foreach (var wait in this.Main.Work())
                 yield return wait;
-        }
-        else if (GameUi.IsOpen("RetainerList"))
-        {
-            foreach (var retainer in GameActions.ReadRetainers())
-            {
-                if (!this.HasMoreWork)
-                    break;
-                if (!this.CanUse(retainer.Listings))
-                    continue;
-
-                foreach (var wait in this.VisitRetainer(retainer.Index, retainer.Name))
-                    yield return wait;
-            }
         }
         else
         {
+            foreach (var wait in this.VisitAll())
+                yield return wait;
+        }
+    }
+
+    protected IEnumerable<float> VisitAll()
+    {
+        if (!GameUi.IsOpen("RetainerList"))
             throw new RunAbortedException("Open a summoning bell first");
+
+        foreach (var retainer in GameActions.ReadRetainers())
+        {
+            if (!this.HasMoreWork)
+                break;
+
+            var stations = this.StationsFor(retainer.Listings).ToList();
+            if (stations.Count == 0)
+                continue;
+
+            foreach (var wait in this.VisitRetainer(retainer.Index, retainer.Name, stations))
+                yield return wait;
         }
     }
 
@@ -94,12 +109,12 @@ internal abstract class RetainerRunner : Runner, IDisposable
     {
         for (var attempt = 0; attempt < SearchAttempts && !this.liveListings.ContainsKey(itemId); attempt++)
         {
-            var cooldown = SearchCooldown - (DateTime.UtcNow - this.lastSearch);
+            var cooldown = SearchCooldown - (DateTime.UtcNow - lastSearch);
             if (cooldown > TimeSpan.Zero)
                 yield return (float)cooldown.TotalSeconds;
 
             this.searchedItem = itemId;
-            this.lastSearch = DateTime.UtcNow;
+            lastSearch = DateTime.UtcNow;
             GameUi.Send(PriceWindow, ComparePrices);
 
             // Listings arrive in several packets, cheapest first.
@@ -122,7 +137,7 @@ internal abstract class RetainerRunner : Runner, IDisposable
     }
 
     /// <summary>Calls a retainer, does the work, and sends it away again.</summary>
-    private IEnumerable<float> VisitRetainer(uint index, string name)
+    private IEnumerable<float> VisitRetainer(uint index, string name, List<Station> stations)
     {
         this.Status = $"Calling {name}";
         if (!GameUi.SelectRetainer(index))
@@ -131,21 +146,27 @@ internal abstract class RetainerRunner : Runner, IDisposable
         foreach (var wait in SkipDialogueUntil("SelectString", 15))
             yield return wait;
         yield return this.Pause;
-        if (!GameUi.SelectMenuEntry(this.MenuEntry))
-            throw new RunAbortedException($"{name} does not offer what is needed");
 
-        foreach (var wait in WaitFor(() => this.IsWorkWindowOpen, 10))
-            yield return wait;
-        yield return this.Pause;
+        foreach (var station in stations)
+        {
+            if (!GameUi.SelectMenuEntry(station.MenuEntry))
+                throw new RunAbortedException($"{name} does not offer what is needed");
+            foreach (var wait in WaitFor(station.IsOpen, 10))
+                yield return wait;
+            if (!station.IsOpen())
+                throw new RunAbortedException($"The window of {name} did not open");
+            yield return this.Pause;
 
-        foreach (var wait in this.WorkOnOpenRetainer())
-            yield return wait;
+            foreach (var wait in station.Work())
+                yield return wait;
 
-        this.Status = $"Dismissing {name}";
-        this.CloseWorkWindow();
-        foreach (var wait in WaitFor(() => GameUi.IsOpen("SelectString"), 10))
-            yield return wait;
-        yield return this.Pause;
+            this.Status = $"Dismissing {name}";
+            station.Close();
+            foreach (var wait in WaitFor(() => GameUi.IsOpen("SelectString"), 10))
+                yield return wait;
+            yield return this.Pause;
+        }
+
         GameUi.Close("SelectString");
         foreach (var wait in SkipDialogueUntil("RetainerList", 15))
             yield return wait;
@@ -183,7 +204,11 @@ internal abstract class RetainerRunner : Runner, IDisposable
 
             var price = (int)Math.Min(listing.PricePerUnit, PriceAdvisor.MaxUnitPrice);
             this.liveListings[listing.ItemId].Add(
-                new LiveListing(price, listing.IsHq, this.ownRetainers.Contains(listing.RetainerId), listing.OnMannequin));
+                new LiveListing(price, listing.IsHq, (this.ownRetainers ??= GameActions.ReadOwnRetainerIds()).Contains(listing.RetainerId), listing.OnMannequin));
         }
     }
 }
+
+/// <summary>A window that a retainer's menu leads to, and what to do there.</summary>
+/// <param name="MenuEntry">Row of the Addon sheet with the text of the menu entry.</param>
+internal sealed record Station(uint MenuEntry, Func<bool> IsOpen, Action Close, Func<IEnumerable<float>> Work);
