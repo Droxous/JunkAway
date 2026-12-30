@@ -16,6 +16,7 @@ internal sealed class ItemCatalog
     private readonly List<(PropertyInfo Property, uint JobId)> jobColumns = [];
     private readonly HashSet<uint> armoireItems;
     private readonly HashSet<uint> exchangeItems;
+    private readonly HashSet<uint> soldForGil;
 
     public ItemCatalog()
     {
@@ -30,6 +31,9 @@ internal sealed class ItemCatalog
             .Select(cost => cost.ItemCost.RowId)
             .ToHashSet();
 
+        this.soldForGil = Svc.Data.GetSubrowExcelSheet<GilShopItem>().SelectMany(shop => shop).Select(entry => entry.Item.RowId).ToHashSet();
+        this.LevelCap = Svc.Data.GetExcelSheet<Item>().Max(i => (int)i.LevelEquip);
+
         // ClassJobCategory has one flag per job, in ClassJob order. New jobs show up as unnamed columns
         // until Lumina catches up, in which case the position still identifies them.
         var byAbbreviation = Svc.Data.GetExcelSheet<ClassJob>(ClientLanguage.English)
@@ -41,6 +45,9 @@ internal sealed class ItemCatalog
             this.jobColumns.Add((property, byAbbreviation.GetValueOrDefault(property.Name, (uint)position)));
     }
 
+    /// <summary>The highest level that any gear asks for.</summary>
+    public int LevelCap { get; }
+
     public ItemDef? Get(uint itemId)
     {
         if (!this.definitions.TryGetValue(itemId, out var def))
@@ -49,16 +56,43 @@ internal sealed class ItemCatalog
     }
 
     /// <summary>All playable jobs with the character's current levels.</summary>
-    public static Dictionary<uint, JobInfo> ReadJobs() => Svc.Data.GetExcelSheet<ClassJob>()
-        .Where(j => j.RowId is > 0 and < 64 && j.UIPriority > 0)
-        .Select(j => new JobInfo(
-            j.RowId,
-            j.Abbreviation.ExtractText(),
-            j.Name.ExtractText(),
-            JobInfo.RoleFromPriority(j.UIPriority),
-            j.UIPriority,
-            Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0))
-        .ToDictionary(j => j.Id);
+    public static Dictionary<uint, JobInfo> ReadJobs()
+    {
+        var sheet = Svc.Data.GetExcelSheet<ClassJob>();
+        var baseClasses = sheet.Where(j => j.ClassJobParent.RowId != j.RowId).Select(j => j.ClassJobParent.RowId).ToHashSet();
+        return sheet.Where(j => j.RowId is > 0 and < 64 && j.UIPriority > 0)
+            .Select(j => new JobInfo(
+                j.RowId,
+                j.Abbreviation.ExtractText(),
+                j.Name.ExtractText(),
+                JobInfo.RoleFromPriority(j.UIPriority),
+                j.UIPriority,
+                Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0)
+                {
+                    MainStat = MainStatOf(j),
+                    IsBaseClass = baseClasses.Contains(j.RowId),
+                })
+            .ToDictionary(j => j.Id);
+    }
+
+    private static MainStats MainStatOf(ClassJob job) => JobInfo.RoleFromPriority(job.UIPriority) switch
+    {
+        JobRole.Crafter => MainStats.Crafting,
+        JobRole.Gatherer => MainStats.Gathering,
+        _ => StatOf(job.PrimaryStat),
+    };
+
+    /// <summary>By row of the BaseParam sheet.</summary>
+    private static MainStats StatOf(uint param) => param switch
+    {
+        1 => MainStats.Strength,
+        2 => MainStats.Dexterity,
+        4 => MainStats.Intelligence,
+        5 => MainStats.Mind,
+        10 or 72 or 73 => MainStats.Gathering,
+        11 or 70 or 71 => MainStats.Crafting,
+        _ => MainStats.None,
+    };
 
     private ItemDef? Create(uint itemId)
     {
@@ -86,6 +120,8 @@ internal sealed class ItemCatalog
             EquipLevel = row.LevelEquip,
             Slot = slot,
             JobMask = slot is null ? 0 : this.JobMaskOf(row.ClassJobCategory.RowId),
+            Stats = slot is null ? MainStats.None : row.BaseParam.Aggregate(MainStats.None, (stats, param) => stats | StatOf(param.RowId)),
+            SoldForGil = this.soldForGil.Contains(itemId),
             VendorPrice = row.PriceLow,
             StackSize = (int)row.StackSize,
             Marketable = row.ItemSearchCategory.RowId != 0 && !row.IsUntradable,

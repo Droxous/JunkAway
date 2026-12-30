@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- New: Spare gear no longer clogs the armoury chest. Below the level cap, only the best piece per job and slot stays, instead of everything that is better than what some job wears.
+- New: Spare gear below level 50, or that vendors sell for gil, may go as well. Change the level under Settings, Protection.
+- New: Armoury chest view under Make room. See how full each section is, what can go, and why the rest stays.
+- New: One switch also lets go of blue gear from earlier expansions. It is off by default, as many players keep it for glamours.
+- Changed: Gear only counts as an upgrade for a job that uses its main attribute.
+- Changed: Stowing gear leaves three slots free in every section of the armoury chest, so that you can still change jobs.
+- Safe as before: gear sets, equipped gear, locks, relics, job armor, materia, glamours, and the best pieces of jobs without a gear set. Selling when a vendor opens and fetching junk from storage leave spare gear alone.
+
 ## 1.2.1
 
 - Fix: Item levels in group rules, amounts to always keep and minimum prices ignored what you typed.

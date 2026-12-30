@@ -323,7 +323,7 @@ public class SpacePlannerTests
     };
 
     private static SpacePlan Plan(int wanted, List<Verdict> verdicts, List<Verdict>? stored = null, bool startStacks = false, ItemRules? rules = null, Func<ItemStack, bool>? mayMove = null) => SpacePlanner.Plan(
-        wanted, verdicts, new Dictionary<GearSlot, int> { [GearSlot.Head] = 1 },
+        wanted, verdicts, new Dictionary<GearSlot, int> { [GearSlot.Head] = SpacePlanner.ArmouryReserve + 1 },
         stored is null ? [] : [new StorageView("Anna", 35, false, stored)], rules ?? new ItemRules(), startStacks, _ => true, mayMove ?? (_ => true));
 
     private static readonly List<Verdict> Bags =

@@ -27,6 +27,10 @@ An all-in-one inventory plugin for Final Fantasy XIV and [Dalamud](https://githu
 
 ![Make room](docs/room.png)
 
+The *Armoury chest* view shows how full each section is, what can go, and why the rest stays.
+
+![Armoury chest](docs/armoury.png)
+
 **Market.** The *retainer round* visits each retainer once and does everything on the way: update prices, list new items, sell junk and store duplicates. Switch off what you do not want. The page also shows what is for sale and for how long, what has really been sold, and which listing would better make room for something else.
 
 JunkAway notices sales by comparing the sales list of a retainer with the last time you, or a run, had it open. So the first sales show up on the second look.
@@ -60,9 +64,12 @@ Always, whatever your rules say:
 Unless you make a rule for the item:
 
 - upgrades for one of your gear sets, gear close to your best item level, and better gear that a job can wear within the next five levels
+- the best pieces of jobs without a gear set
 - melded, fully spiritbound, glamoured or dyed gear
 - minions, rolls and cards you have not learned
 - rare items, unique untradable items, armoire items, collectables, and tokens for exchange vendors
+
+**Spare gear** is different. While you level, nearly every drop is better than what some job wears, and keeping it all fills the armoury chest until you cannot change jobs. So below the level cap, only the best piece per job and slot stays, and two rings. The rest may go, and so may anything below level 50 or sold by vendors for gil. This covers crafted gear and what dungeons, quests and your Grand Company hand out, but never relics or job armor. Blue gear from earlier expansions stays until you say otherwise. You can change all of this in the settings.
 
 Every item is checked again right before anything happens to it. A listing is only confirmed when the game shows exactly the intended price and quantity, a discard only when the game asks the expected question, and a desynthesis only when the game is about to take apart exactly that piece. Gear is only handed in when every copy you own may go, because the game picks the copy.
 

@@ -70,12 +70,9 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
             if (stack.Def.Slot is not { } slot || InventoryReader.ArmourySectionOf(slot) is not { } section)
                 continue;
 
-            var size = InventoryReader.SizeOf(section);
-            for (var free = 0; free < size; free++)
-            {
-                if (InventoryReader.Peek((uint)section, free).ItemId == 0)
-                    return (stack, section, free);
-            }
+            var free = InventoryReader.FreeSlots([section]);
+            if (free.Count > SpacePlanner.ArmouryReserve)
+                return (stack, section, free[0].Slot);
         }
 
         return null;
