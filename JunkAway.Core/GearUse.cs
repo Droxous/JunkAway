@@ -6,6 +6,8 @@ public static class GearUse
     /// <summary>Blue. Anything rarer, such as relics, only goes when the player makes a rule for it.</summary>
     public const int HighestRarity = 3;
 
+    private const int RecentLevels = 10;
+
     /// <summary>
     /// True when every job that can wear a piece, now or later, already has something at least as good. When in doubt it is false, and that
     /// includes gear for level 1: glamour, event rewards and earrings with a bonus all look worthless by their item level.
@@ -22,6 +24,14 @@ public static class GearUse
     /// <summary>Finds a job that is still leveling, can wear a piece soon and has nothing as good.</summary>
     public static JobInfo? FindGrowth(ItemDef def, AdvisorContext context, int levels) =>
         FindUse(def, context, job => def.EquipLevel > job.Level && def.EquipLevel <= job.Level + levels);
+
+    /// <summary>
+    /// Finds a job that nobody made a gear set for yet and that has nothing as good. Gear from far below its level doesn't count, or the bags
+    /// would fill up with it.
+    /// </summary>
+    public static JobInfo? FindWithoutGearset(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) => context.Gearsets.Count == 0
+        ? null
+        : FindUse(def, context, job => def.EquipLevel > job.Level - RecentLevels && hasLevel(job) && context.Gearsets.All(g => g.JobId != job.Id));
 
     private static JobInfo? FindUse(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) => def.Slot is not { } slot
         ? null

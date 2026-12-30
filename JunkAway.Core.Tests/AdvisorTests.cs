@@ -127,6 +127,16 @@ public class AdvisorTests
     }
 
     [Fact]
+    public void GearForAJobWithoutAGearsetIsKept()
+    {
+        // The settings for released gear are off, and only the paladin has a gear set.
+        var best = Gearset(19, 700, (GearSlot.Head, 700));
+        var gear = Gear(jobs: "WHM");
+        Assert.Contains(this.Evaluate(gear with { Def = gear.Def with { EquipLevel = 85 } }, Quote(), best).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(this.Evaluate(gear with { Def = gear.Def with { EquipLevel = 20 } }, Quote(), best).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
     public void GearCloseToTheBestSetIsKept()
     {
         var best = Gearset(19, 700, (GearSlot.Head, 700));

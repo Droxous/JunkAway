@@ -16,6 +16,15 @@ public class PluginCallsTests
         Assert.Equal(SellAnswer.NotReady, PluginCalls.Decide(needsPlayer: false, isRunning: false, canSell: true, isReady: false, hasItems: true));
     }
 
+    [Fact]
+    public void WithoutThePriceServiceNothingToSellIsNotTheAnswer()
+    {
+        Assert.True(PluginCalls.IsReady(hasPrices: true, hasError: false, hasItems: false));
+        Assert.True(PluginCalls.IsReady(hasPrices: false, hasError: true, hasItems: true));
+        Assert.False(PluginCalls.IsReady(hasPrices: false, hasError: true, hasItems: false));
+        Assert.False(PluginCalls.IsReady(hasPrices: false, hasError: false, hasItems: true));
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
