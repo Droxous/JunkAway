@@ -4,6 +4,40 @@ namespace JunkAway.Core.Tests;
 
 public class AdvisorTests
 {
+    [Fact]
+    public void Items_that_a_quest_asks_for_stay()
+    {
+        var settings = new CleanupSettings();
+        var context = Context() with { QuestItems = new HashSet<uint> { 200 } };
+        var quote = Quote(min: 2, average: 2) with { ItemId = 200 };
+        Assert.Contains(Advisor.Evaluate(Item(kind: ItemKind.Material), quote, settings, context).Protections, p => p.Kind == ProtectionKind.QuestItem);
+        Assert.DoesNotContain(Advisor.Evaluate(Item(id: 201, kind: ItemKind.Material), quote, settings, context).Protections, p => p.Kind == ProtectionKind.QuestItem);
+    }
+
+    [Fact]
+    public void Gear_for_your_level_stays_without_any_gear_set() =>
+        Assert.Contains(Advisor.Evaluate(Gear(jobs: "BLM"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+
+    [Fact]
+    public void A_second_ring_is_an_upgrade_for_a_set_with_only_one()
+    {
+        var ring = Gear(itemLevel: 100, slot: GearSlot.Ring, jobs: "BLM");
+        var set = Gearset(25, 120, (GearSlot.Ring, 120));
+        var one = set with { Items = [ring.Def with { ItemLevel = 120 }] };
+        var two = set with { Items = [.. one.Items, .. one.Items] };
+        Assert.Contains(Advisor.Evaluate(ring, null, new CleanupSettings(), Context(one)).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(Advisor.Evaluate(ring, null, new CleanupSettings(), Context(two)).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
+    public void Only_what_depends_on_the_price_waits_for_it()
+    {
+        var settings = new CleanupSettings();
+        Assert.True(Advisor.Evaluate(Item(kind: ItemKind.Material), null, settings, Context()).NeedsPrice || !settings.PolicyFor(ItemKind.Material).Vendor);
+        settings.Rules.Set(200, false, RuleAction.Vendor);
+        Assert.False(Advisor.Evaluate(Item(kind: ItemKind.Material), null, settings, Context()).NeedsPrice);
+    }
+
     private readonly CleanupSettings settings = new();
 
     private Verdict Evaluate(ItemStack stack, MarketQuote? quote = null, params GearsetInfo[] gearsets) =>

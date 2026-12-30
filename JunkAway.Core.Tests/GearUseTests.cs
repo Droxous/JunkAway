@@ -106,6 +106,16 @@ public class GearUseTests
     }
 
     [Fact]
+    public void What_a_miner_wears_does_nothing_in_a_fight()
+    {
+        var everyone = Drop(690, GearSlot.Ears, 90, 3, "PLD", "WAR", "MIN").Def;
+        var miner = Gearset(16, 700, (GearSlot.Ears, 700)) with { Items = [everyone with { Id = 4, ItemLevel = 700 }] };
+        Assert.False(GearUse.IsOutgrown(everyone, With(miner)));
+        var fighter = Gearset(19, 700, (GearSlot.Ears, 700)) with { Items = miner.Items };
+        Assert.True(GearUse.IsOutgrown(everyone with { JobMask = AllJobs[19].Mask | AllJobs[21].Mask }, With(miner, fighter)));
+    }
+
+    [Fact]
     public void Stored_gear_is_left_where_it_is() =>
         Assert.Equal(CleanupAction.Keep, Judge(Drop(690) with { Area = BagArea.Storage }, With(Paladin)).Action);
 
