@@ -8,6 +8,7 @@ using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Textures;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
+using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using JunkAway.Core;
@@ -58,6 +59,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private IEnumerator<float>? steps;
     private DateTime nextStep;
 
+    private readonly QuestItems questItems = new();
+    private readonly ICallGateSubscriber<bool> shopperIsBusy = Svc.PluginInterface.GetIpcSubscriber<bool>("TirelessShopper.IsBusy");
     private bool dirty = true;
     private int seenMarketVersion;
     private DateTime lastScan;
@@ -359,7 +362,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         if (!needsPlayer && !this.IsBusy && canSell)
             this.Refresh();
         var targets = this.TargetsOf(CleanupAction.Vendor);
-        var hasPrices = this.Verdicts.All(v => v.Quote is not null || !v.Stack.Def.Marketable);
+        // Many things stay or go whatever they are worth. Only the others have to wait for their price.
+        var hasPrices = !this.Verdicts.Any(v => v.NeedsPrice);
         var isReady = this.IsReady && PluginCalls.IsReady(hasPrices, this.market.Error is not null, targets.Count > 0);
         return (PluginCalls.Decide(needsPlayer, this.IsBusy, canSell, isReady, targets.Count > 0), targets);
     }
@@ -610,6 +614,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private AdvisorContext CreateContext() => new(this.reader.Gearsets, this.Jobs, DateTimeOffset.UtcNow)
     {
         CanDeliver = GrandCompany.CanDeliver,
+        QuestItems = this.questItems.Read(),
         DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
         DesynthValue = def => this.yields.Estimate(def, this.MaterialValue),
     };
@@ -852,10 +857,27 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             : new Obstacle("Open your saddlebag", "Open your saddlebag, a retainer's inventory or a summoning bell first"));
     }
 
+    /// <summary>Tireless Shopper opened the shop to buy something, and closes it again right after that.</summary>
+    private bool IsShopperBusy
+    {
+        get
+        {
+            try
+            {
+                return this.shopperIsBusy.HasFunction && this.shopperIsBusy.InvokeFunc();
+            }
+            catch (Exception ex)
+            {
+                Svc.Log.Debug(ex, "Tireless Shopper does not answer");
+                return false;
+            }
+        }
+    }
+
     private void UpdateAutomation()
     {
         var shopOpen = GameUi.IsOpen("Shop");
-        if (shopOpen && !this.shopWasOpen && this.Config is { SellWhenVendorOpens: true, PracticeMode: false } && this.runner is null)
+        if (shopOpen && !this.shopWasOpen && this.Config is { SellWhenVendorOpens: true, PracticeMode: false } && this.runner is null && !this.IsShopperBusy)
         {
             this.autoSellUntil = DateTime.UtcNow + AutoSellPatience;
             this.MarkDirty();
