@@ -56,24 +56,16 @@ internal sealed class ItemCatalog
     }
 
     /// <summary>All playable jobs with the character's current levels.</summary>
-    public static Dictionary<uint, JobInfo> ReadJobs()
-    {
-        var sheet = Svc.Data.GetExcelSheet<ClassJob>();
-        var baseClasses = sheet.Where(j => j.ClassJobParent.RowId != j.RowId).Select(j => j.ClassJobParent.RowId).ToHashSet();
-        return sheet.Where(j => j.RowId is > 0 and < 64 && j.UIPriority > 0)
-            .Select(j => new JobInfo(
-                j.RowId,
-                j.Abbreviation.ExtractText(),
-                j.Name.ExtractText(),
-                JobInfo.RoleFromPriority(j.UIPriority),
-                j.UIPriority,
-                Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0)
-                {
-                    MainStat = MainStatOf(j),
-                    IsBaseClass = baseClasses.Contains(j.RowId),
-                })
-            .ToDictionary(j => j.Id);
-    }
+    public static Dictionary<uint, JobInfo> ReadJobs() => Svc.Data.GetExcelSheet<ClassJob>()
+        .Where(j => j.RowId is > 0 and < 64 && j.UIPriority > 0)
+        .Select(j => new JobInfo(
+            j.RowId,
+            j.Abbreviation.ExtractText(),
+            j.Name.ExtractText(),
+            JobInfo.RoleFromPriority(j.UIPriority),
+            j.UIPriority,
+            Svc.PlayerState.IsLoaded ? Svc.PlayerState.GetClassJobLevel(j) : 0) { BaseClass = j.ClassJobParent.RowId, MainStat = MainStatOf(j) })
+        .ToDictionary(j => j.Id);
 
     private static MainStats MainStatOf(ClassJob job) => JobInfo.RoleFromPriority(job.UIPriority) switch
     {

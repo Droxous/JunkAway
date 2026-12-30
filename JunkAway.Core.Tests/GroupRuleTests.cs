@@ -137,7 +137,7 @@ public class LevelingGearTests
         Assert.False(Protects(For(56), null, set));
         Assert.False(Protects(For(50), null, set));
         Assert.False(Protects(For(55, itemLevel: 50), null, set));
-        Assert.False(Protects(For(55)));
+        Assert.True(Protects(For(55)));
         Assert.False(Protects(For(55), new CleanupSettings { KeepItemLevelMargin = 0, LevelingRange = 0 }, set));
     }
 }

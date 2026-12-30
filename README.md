@@ -69,7 +69,9 @@ Unless you make a rule for the item:
 - minions, rolls and cards you have not learned
 - rare items, unique untradable items, armoire items, collectables, and tokens for exchange vendors
 
-**Spare gear** is different. While you level, nearly every drop is better than what some job wears, and keeping it all fills the armoury chest until you cannot change jobs. So below the level cap, only the best piece per job and slot stays, and two rings. The rest may go, and so may anything below level 50 or sold by vendors for gil. This covers crafted gear and what dungeons, quests and your Grand Company hand out, but never relics or job armor. Blue gear from earlier expansions stays until you say otherwise. You can change all of this in the settings.
+**Spare gear** is different. While you level, nearly every drop is better than what some job wears, and keeping it all fills the armoury chest until you cannot change jobs. So below the level cap, only the best piece per job and slot stays, and two rings. The rest may go, and so may anything below level 50 or sold by vendors for gil. This covers crafted gear and what dungeons, quests and your Grand Company hand out, but never relics or job armor. Sales that start by themselves, or for another plugin, leave spare gear alone. You can change this under *Settings*, *Protection*.
+
+**Outgrown gear.** Most gear from dungeons is blue, unique and untradable, so it stays in your armoury chest by default. Switch on *Let go of gear that none of your jobs need any more* under *Settings*, *What to sell* to have it go too. JunkAway then compares every piece in your bags and armoury chest with what each of your jobs has in its gear sets. It only lets go of what is in no gear set and no better for any job that can wear it, now or later. Of blue gear from earlier expansions, only the best piece per job and slot stays. A job without a gear set is compared with what it could borrow from your other gear sets, and keeps whatever beats that. Relics and gear for level 1 always need a rule of their own.
 
 Every item is checked again right before anything happens to it. A listing is only confirmed when the game shows exactly the intended price and quantity, a discard only when the game asks the expected question, and a desynthesis only when the game is about to take apart exactly that piece. Gear is only handed in when every copy you own may go, because the game picks the copy.
 
@@ -113,6 +115,23 @@ New versions publish themselves: raise `Version` in `JunkAway/JunkAway.csproj`, 
 | `/junkaway settings` | Open the settings |
 
 Commands that sell, list, hand in or desynthesize ask first, under the same conditions as the buttons. The others start right away.
+
+## Other plugins
+
+Other plugins can have JunkAway sell at a shop that they have opened. It follows your rules, and it only starts while practice mode and *Ask before selling and listing* are off. Tireless uses this when your bags fill up.
+
+| Call | Returns |
+| --- | --- |
+| `JunkAway.ApiVersion` | `int`, 3 |
+| `JunkAway.IsBusy` | `bool`, whether anything is running |
+| `JunkAway.Sell` | `(int answer, string message)` |
+| `JunkAway.PreviewSale` | `(int answer, int stacks, string message)`: what `JunkAway.Sell` would do if a shop was open, and how many stacks it would sell. Sells nothing. New in version 2 |
+| `JunkAway.KeepItems` | `bool`. Takes the item ids (`uint[]`) that the plugin still needs, and keeps them for the next 10 minutes or until the next call. A rule of yours for such an item still wins. New in version 3 |
+| `JunkAway.GetStatus` | `(int state, int done, int skipped, int total, string message)` of the last sale that a plugin asked for |
+| `JunkAway.Stop` | `bool`. Only stops a sale that a plugin asked for |
+
+- Answers: 0 started, 1 nothing to sell, 2 busy, 3 not ready yet, 4 no shop is open or not possible now, 5 needs you.
+- States: 0 none yet, 1 running, 3 done, 4 failed, 5 stopped.
 
 ## Good to know
 

@@ -64,6 +64,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
 
         ui.SectionTitle("Kept unless you make a rule", "These stop automatic decisions. An explicit rule for an item still wins.");
         this.Toggle("Gear that is an upgrade for one of your gear sets", this.Cleanup.KeepUpgrades, v => this.Cleanup.KeepUpgrades = v);
+        this.Toggle("Items that a quest in your journal asks for", this.Cleanup.KeepQuestItems, v => this.Cleanup.KeepQuestItems = v);
         this.Toggle("Gear with materia attached", this.Cleanup.KeepMelded, v => this.Cleanup.KeepMelded = v);
         this.Toggle("Fully spiritbound gear", this.Cleanup.KeepSpiritbound, v => this.Cleanup.KeepSpiritbound = v, "Extract the materia before you sell it.");
         this.Toggle("Glamoured, dyed or crested gear", this.Cleanup.KeepPersonalized, v => this.Cleanup.KeepPersonalized = v);
@@ -93,7 +94,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
             }
         }
 
-        this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Set to 0 to ignore item level.", step: 5);
+        this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Below item level 500 it is less in proportion, so 50 means 10 at item level 100. Set to 0 to ignore item level.", step: 5);
         this.Number(
             "levels ahead: keep better gear that your jobs can wear soon",
             this.Cleanup.LevelingRange,
@@ -121,17 +122,18 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
             v => this.Cleanup.SpareGearLevel = v,
             help: "Anything below is outgrown within hours. Jobs without a gear set still keep their best pieces. Set to 0 to keep the best piece at every level.",
             step: 5);
-        this.Toggle(
-            "Let go of blue gear from earlier expansions too",
-            this.Cleanup.ReleasePastEndgame,
-            v => this.Cleanup.ReleasePastEndgame = v,
-            "Raid, trial and tomestone gear of level 50, 60, 70, 80 and 90. Many players keep it for glamours, and some of it takes a while to get back.");
     }
 
     private void DrawPolicies()
     {
         ui.SectionTitle("By type of item", "What may happen automatically to items without a rule of their own. Protected items stay out of it either way.");
         this.Toggle("Include the armoury chest", this.Cleanup.IncludeArmoury, v => this.Cleanup.IncludeArmoury = v);
+        this.Toggle(
+            "Let go of gear that none of your jobs need any more",
+            this.Cleanup.ReleaseOutgrownGear,
+            v => this.Cleanup.ReleaseOutgrownGear = v,
+            "Gear in your bags and armoury chest that is in no gear set, and that is no better than what your jobs already have. Blue, unique and high level gear is then no longer held back. "
+            + "Jobs without a gear set count too, so save one for every job you play. Relics, gear for level 1, and gear that is melded, fully spiritbound, glamoured or fits into the armoire still stay.");
         this.Toggle(
             "Only desynthesize what can still raise your skill",
             this.Cleanup.DesynthOnlyForSkill,

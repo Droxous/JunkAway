@@ -4,6 +4,72 @@ namespace JunkAway.Core.Tests;
 
 public class AdvisorTests
 {
+    [Fact]
+    public void What_another_plugin_needs_stays()
+    {
+        var context = Context() with { WantedItems = new HashSet<uint> { 100 } };
+        Assert.Contains(Advisor.Evaluate(Gear(), Quote(min: 2), new CleanupSettings(), context).Protections, p => p.Kind == ProtectionKind.Wanted);
+
+        var settings = new CleanupSettings();
+        settings.Rules.Set(100, false, RuleAction.Vendor);
+        Assert.Equal(CleanupAction.Vendor, Advisor.Evaluate(Gear(), Quote(min: 2), settings, context).Action);
+    }
+
+    [Theory]
+    [InlineData(100, 91, true)]
+    [InlineData(100, 90, false)]
+    [InlineData(600, 551, true)]
+    [InlineData(600, 550, false)]
+    public void Less_is_kept_at_low_item_levels(int best, int itemLevel, bool stays)
+    {
+        var stack = Gear(itemLevel: itemLevel, jobs: "PLD");
+        stack = stack with { Def = stack.Def with { EquipLevel = 100 } };
+        var set = Gearset(24, best, (GearSlot.Head, best));
+        Assert.Equal(stays, Advisor.Evaluate(stack, Quote(min: 2), new CleanupSettings(), Context(set)).Protections.Any(p => p.Kind == ProtectionKind.ItemLevel));
+    }
+
+    [Fact]
+    public void The_weapon_of_a_job_without_a_gear_set_stays()
+    {
+        // Far below the level of the job, which only matters for what it can do without.
+        Assert.Contains(Advisor.Evaluate(Gear(slot: GearSlot.MainHand, jobs: "WAR"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(Advisor.Evaluate(Gear(jobs: "WAR"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
+    public void Items_that_a_quest_asks_for_stay()
+    {
+        var settings = new CleanupSettings();
+        var context = Context() with { QuestItems = new HashSet<uint> { 200 } };
+        var quote = Quote(min: 2, average: 2) with { ItemId = 200 };
+        Assert.Contains(Advisor.Evaluate(Item(kind: ItemKind.Material), quote, settings, context).Protections, p => p.Kind == ProtectionKind.QuestItem);
+        Assert.DoesNotContain(Advisor.Evaluate(Item(id: 201, kind: ItemKind.Material), quote, settings, context).Protections, p => p.Kind == ProtectionKind.QuestItem);
+    }
+
+    [Fact]
+    public void Gear_for_your_level_stays_without_any_gear_set() =>
+        Assert.Contains(Advisor.Evaluate(Gear(jobs: "BLM"), Quote(min: 2), new CleanupSettings(), Context()).Protections, p => p.Kind == ProtectionKind.Upgrade);
+
+    [Fact]
+    public void A_second_ring_is_an_upgrade_for_a_set_with_only_one()
+    {
+        var ring = Gear(itemLevel: 100, slot: GearSlot.Ring, jobs: "BLM");
+        var set = Gearset(25, 120, (GearSlot.Ring, 120));
+        var one = set with { Items = [ring.Def with { ItemLevel = 120 }] };
+        var two = set with { Items = [.. one.Items, .. one.Items] };
+        Assert.Contains(Advisor.Evaluate(ring, null, new CleanupSettings(), Context(one)).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(Advisor.Evaluate(ring, null, new CleanupSettings(), Context(two)).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
+    public void Only_what_depends_on_the_price_waits_for_it()
+    {
+        var settings = new CleanupSettings();
+        Assert.True(Advisor.Evaluate(Item(kind: ItemKind.Material), null, settings, Context()).NeedsPrice || !settings.PolicyFor(ItemKind.Material).Vendor);
+        settings.Rules.Set(200, false, RuleAction.Vendor);
+        Assert.False(Advisor.Evaluate(Item(kind: ItemKind.Material), null, settings, Context()).NeedsPrice);
+    }
+
     private readonly CleanupSettings settings = new();
 
     private Verdict Evaluate(ItemStack stack, MarketQuote? quote = null, params GearsetInfo[] gearsets) =>
@@ -127,9 +193,19 @@ public class AdvisorTests
     }
 
     [Fact]
+    public void GearForAJobWithoutAGearsetIsKept()
+    {
+        // The settings for released gear are off, and only the paladin has a gear set.
+        var best = Gearset(19, 700, (GearSlot.Head, 700));
+        var gear = Gear(jobs: "WHM");
+        Assert.Contains(this.Evaluate(gear with { Def = gear.Def with { EquipLevel = 85 } }, Quote(), best).Protections, p => p.Kind == ProtectionKind.Upgrade);
+        Assert.DoesNotContain(this.Evaluate(gear with { Def = gear.Def with { EquipLevel = 20 } }, Quote(), best).Protections, p => p.Kind == ProtectionKind.Upgrade);
+    }
+
+    [Fact]
     public void GearCloseToTheBestSetIsKept()
     {
-        static ItemStack AtCap(int itemLevel) => Gear(itemLevel: itemLevel) with { Def = Gear(itemLevel: itemLevel).Def with { EquipLevel = 100 } };
+        static ItemStack AtCap(int itemLevel) => Gear(itemLevel: itemLevel, jobs: "PLD") with { Def = Gear(itemLevel: itemLevel, jobs: "PLD").Def with { EquipLevel = 100 } };
         var best = Gearset(19, 700, (GearSlot.Head, 700));
         Assert.Equal(CleanupAction.Keep, this.Evaluate(AtCap(680), Quote(), best).Action);
         Assert.Equal(CleanupAction.Vendor, this.Evaluate(AtCap(600), Quote(), best).Action);

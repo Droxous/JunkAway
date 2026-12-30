@@ -123,8 +123,11 @@ internal abstract class Runner(IRunnerHost host, string title)
     }
 
     /// <summary>Skips an item the game did not respond to, and gives up when that keeps happening.</summary>
-    protected void Fail(ItemStack stack, string reason)
+    /// <param name="since">When the plugin asked for it. Anything the game has complained about after that is the likely reason.</param>
+    protected void Fail(ItemStack stack, string reason, DateTime? since = null)
     {
+        if (since is { } time && GameErrors.Since(time) is { } error)
+            reason = $"{reason}, it says \"{error}\"";
         this.Skip(stack, reason);
         this.Note($"Slot {stack.Container}/{stack.Slot}, open windows: {string.Join(", ", GameUi.VisibleWindows())}");
         if (++this.failuresInARow >= MaxFailuresInARow)

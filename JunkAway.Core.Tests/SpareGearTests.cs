@@ -152,10 +152,35 @@ public class SpareGearTests
         Assert.Equal((CleanupAction.Keep, true), (this.Judge(Blue(60)).Action, this.Judge(Blue(60)).IsPastEndgame));
         Assert.False(this.Judge(Blue(60) with { MateriaCount = 1 }).IsPastEndgame);
         Assert.False(this.Judge(Blue(100)).IsPastEndgame);
-        this.settings.ReleasePastEndgame = true;
+        this.settings.ReleaseOutgrownGear = true;
         Assert.Equal(CleanupAction.Deliver, this.Judge(Blue(60)).Action);
-        Assert.Equal(CleanupAction.Keep, this.Judge(Blue(100)).Action);
-        Assert.Equal(CleanupAction.Keep, this.Judge(Blue(45)).Action);
+
+        // Better than what a job wears, now or much later: only the best piece stays.
+        ItemStack Better(uint id, int level, int itemLevel) => Drop(id, level, itemLevel) with { Def = Blue(level).Def with { Id = id, ItemLevel = itemLevel } };
+        ItemStack best = Better(3, 90, 600), second = Better(2, 80, 500);
+        Assert.Equal(CleanupAction.Keep, this.Judge(best, second).Action);
+        Assert.Equal(CleanupAction.Keep, this.Judge(second, best).Action); // Can be worn now, the other one can't.
+        Assert.Equal(CleanupAction.Deliver, this.Judge(Better(1, 80, 490), best, second).Action);
+        Assert.NotNull(this.Judge(Better(1, 80, 490), best, second).Spare);
+    }
+
+    [Fact]
+    public void WhatIsStoredOrNeededElsewhereStays()
+    {
+        var spare = Drop(1, 60, 200);
+        Assert.Equal(CleanupAction.Keep, this.Judge(spare with { Area = BagArea.Storage }).Action);
+        var context = new AdvisorContext(Sets, Levels, Now) { CanDeliver = true };
+        Assert.Equal(CleanupAction.Deliver, Advisor.Evaluate(spare, null, this.settings, context).Action);
+        Assert.Equal(CleanupAction.Keep, Advisor.Evaluate(spare, null, this.settings, context with { WantedItems = new HashSet<uint> { 1 } }).Action);
+        Assert.Equal(CleanupAction.Keep, Advisor.Evaluate(spare, null, this.settings, context with { QuestItems = new HashSet<uint> { 1 } }).Action);
+    }
+
+    [Fact]
+    public void TheOnlyWeaponOfAJobWithoutAGearSetStays()
+    {
+        ItemStack staff = Drop(1, 30, 30, GearSlot.MainHand), better = Drop(2, 35, 35, GearSlot.MainHand);
+        Assert.Equal(CleanupAction.Keep, this.JudgeWith([], staff).Action);
+        Assert.Equal(CleanupAction.Deliver, this.JudgeWith([], staff, better).Action);
     }
 
     [Fact]
