@@ -190,6 +190,11 @@ public static class Advisor
                     : $"Worth about {marketTotal:N0} gil on the market, but {marketObstacle}");
             }
 
+            // Without sales at home, a single bait listing there would make a valuable item look worthless.
+            if (verdict.Quote is { } quote && PriceAdvisor.ValueElsewhere(stack, quote, market) is { } elsewhere
+                && elsewhere >= settings.VendorGuard && elsewhere >= verdict.VendorTotal * market.VendorAdvantage)
+                return (CleanupAction.Keep, $"Worth about {elsewhere:N0} gil on other worlds, but rarely sells here");
+
             // Desynthesis has to be switched on, so whoever does that prefers it over the rest.
             if (canDesynth)
                 return (CleanupAction.Desynth, "Can be desynthesized for materials");

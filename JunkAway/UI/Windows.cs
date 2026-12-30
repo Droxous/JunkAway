@@ -31,6 +31,14 @@ internal sealed class MainWindow : Window
         this.BringToFront();
     }
 
+    /// <summary>Starts a run, or shows what it would do and asks first.</summary>
+    public void Begin(CleanupAction action)
+    {
+        if (this.app.Config.AsksBefore(action))
+            this.Open(Page.CleanUp);
+        this.view.Begin(action);
+    }
+
     public override void PreDraw() => this.theme = Theme.Push(this.app.Scale);
 
     public override void Draw() => this.view.Draw();
@@ -92,7 +100,9 @@ internal sealed class OverlayWindow : Window
             var addon = GameUi.Get(name);
             if (addon == null)
                 continue;
-            this.position = new Vector2(addon->X, addon->Y);
+
+            // At the very top of the screen, the overlay covers the title bar rather than disappearing.
+            this.position = new Vector2(addon->X, Math.Max(addon->Y, ImGui.GetFrameHeight() + (16 * this.app.Scale)));
             this.action = kind;
             this.canStore = storage;
             return true;
@@ -157,7 +167,7 @@ internal sealed class OverlayWindow : Window
             CleanupAction.Deliver => $"Deliver {count} for seals",
             _ => $"Sell {count} stacks",
         };
-        var review = !this.app.Config.PracticeMode && (this.app.Config.ConfirmRuns || main == CleanupAction.Deliver);
+        var review = this.app.Config.AsksBefore(main);
         var obstacle = this.app.WhyNot(main);
         if (this.app.Config.PracticeMode)
             label += " (practice)";

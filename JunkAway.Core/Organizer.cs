@@ -197,7 +197,7 @@ public static class Organizer
         var layout = TryLayout(buckets, slots, GroupStart.NewPage)
                      ?? TryLayout(buckets, slots, GroupStart.NewRow)
                      ?? TryLayout(buckets, slots, GroupStart.Flow)!;
-        return Complete(layout, slotCount, settings.IgnoredPages);
+        return Complete(layout, slotCount);
     }
 
     public static Arrangement ArrangeArmoury(
@@ -209,7 +209,7 @@ public static class Organizer
             .ThenBy(i => i, comparer)
             .ToList();
         var layout = sorted.Select((item, index) => (Target: index, item.Index, Group: 0)).ToList();
-        return Complete(layout, slotCount, []);
+        return Complete(layout, slotCount);
     }
 
     /// <summary>Guards the write to game memory: every position must be used exactly once.</summary>
@@ -271,7 +271,7 @@ public static class Organizer
     }
 
     /// <summary>Extends a partial layout with the empty slots, keeping everything that has no reason to move in place.</summary>
-    private static Arrangement Complete(List<(int Target, int Source, int Group)> layout, int slotCount, HashSet<int> ignoredPages)
+    private static Arrangement Complete(List<(int Target, int Source, int Group)> layout, int slotCount)
     {
         var sources = Enumerable.Repeat(-1, slotCount).ToArray();
         var groups = Enumerable.Repeat(-1, slotCount).ToArray();

@@ -39,8 +39,14 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
             if (manager == null)
                 return false;
 
-            var bag = manager->GetInventoryContainer(InventoryType.Inventory1);
-            return bag != null && bag->IsLoaded;
+            foreach (var type in Bags)
+            {
+                var bag = manager->GetInventoryContainer(type);
+                if (bag == null || !bag->IsLoaded)
+                    return false;
+            }
+
+            return true;
         }
     }
 

@@ -24,7 +24,8 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
     {
         foreach (var wait in this.WorkOnRetainers())
             yield return wait;
-        this.Status = $"{this.unchanged} prices were fine already";
+        if (this.unchanged > 0)
+            this.Outcome = this.unchanged == 1 ? "1 price was fine already" : $"{this.unchanged} prices were fine already";
     }
 
     protected override IEnumerable<float> WorkOnOpenRetainer()

@@ -40,6 +40,10 @@ public sealed class Configuration : IPluginConfiguration
 
     public const int MinimumActionDelay = 150;
 
+    /// <summary>Practice is harmless. What cannot be bought back always deserves a second look.</summary>
+    public bool AsksBefore(CleanupAction action) =>
+        !this.PracticeMode && (this.ConfirmRuns || action is not (CleanupAction.Vendor or CleanupAction.Market));
+
     /// <summary>Brings settings that an older version saved up to date. Returns false when there was nothing to do.</summary>
     public bool Upgrade()
     {

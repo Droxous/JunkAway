@@ -40,8 +40,11 @@ internal sealed class History
     public void Add(HistoryEntry entry)
     {
         this.entries.Add(entry);
-        if (this.entries.Count > MaxEntries)
-            this.entries.RemoveRange(0, this.entries.Count - MaxEntries);
+        if (this.entries.Count <= MaxEntries)
+            return;
+
+        // Rehearsals must not push out what really happened.
+        this.entries.RemoveAt(Math.Max(0, this.entries.FindIndex(e => e.Practice)));
     }
 
     public void Clear()
@@ -54,7 +57,10 @@ internal sealed class History
     {
         try
         {
-            File.WriteAllText(this.path, JsonSerializer.Serialize(this.entries));
+            // In two steps, so that a crash in between cannot leave half a file behind.
+            var temporary = this.path + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(this.entries));
+            File.Move(temporary, this.path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

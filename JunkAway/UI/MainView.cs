@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
+using JunkAway.Core;
 
 namespace JunkAway.UI;
 
@@ -37,6 +38,8 @@ internal sealed class MainView
     }
 
     public Page Page { get; set; } = Page.CleanUp;
+
+    public void Begin(CleanupAction action) => this.cleanUp.Begin(action);
 
     public void Draw()
     {

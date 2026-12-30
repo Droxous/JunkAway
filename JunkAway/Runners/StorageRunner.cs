@@ -34,7 +34,8 @@ internal sealed class StorageRunner(IRunnerHost host, bool startStacks) : Retain
         foreach (var wait in this.useSaddlebag ? this.Store(StorageAccess.Saddlebags, () => StorageAccess.IsSaddlebagOpen) : this.WorkOnRetainers())
             yield return wait;
         this.Total = this.Done + this.Skipped;
-        this.Status = this.Done == 0 ? "Nothing to store" : "Finished";
+        if (this.Total == 0)
+            this.Outcome = "Nothing to store";
     }
 
     public override void CleanUp()

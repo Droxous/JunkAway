@@ -138,6 +138,12 @@ public static class PriceAdvisor
     /// <summary>True when the item has been sold on the home world, so that its usual price there is known.</summary>
     public static bool HasPastSales(ItemStack stack, MarketQuote quote) => HomePrice(quote.For(stack.IsHq)) is not null;
 
+    /// <summary>What a stack usually brings on other worlds after tax. Null when regular sales at home say more about its value.</summary>
+    public static long? ValueElsewhere(ItemStack stack, MarketQuote quote, MarketSettings settings) =>
+        stack.CanListOnMarket && quote.For(stack.IsHq) is { AverageSale: null, Elsewhere: { } price }
+            ? Net((long)Math.Min(price, MaxUnitPrice), stack.Quantity, settings)
+            : null;
+
     /// <summary>Payout after tax.</summary>
     public static long Net(long unitPrice, int quantity, MarketSettings settings) =>
         unitPrice * quantity * (100 - Math.Clamp(settings.TaxPercent, 0, 100)) / 100;

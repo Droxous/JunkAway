@@ -50,6 +50,9 @@ public static class MarketPlanner
 
 public static class ListingGuard
 {
+    /// <summary>Even for items that should always be listed, a price this many times lower than planned is taken for bait.</summary>
+    private const int BaitFactor = 5;
+
     /// <summary>
     /// Last check before a listing is confirmed, after live prices came in. Returns the reason to skip it, or null when it is fine.
     /// </summary>
@@ -59,12 +62,12 @@ public static class ListingGuard
         if (rule is { MinUnitPrice: > 0 } && livePrice < rule.MinUnitPrice)
             return $"market price {livePrice:N0} is below your minimum";
 
-        // An explicit rule means the player wants it listed regardless of profitability.
-        if (rule?.Action == RuleAction.Market)
-            return null;
-
-        if (livePrice < planned.UnitPrice / 2)
+        // An explicit rule means the player wants it listed regardless of profitability, but not for next to nothing.
+        var isRule = rule?.Action == RuleAction.Market;
+        if (livePrice < planned.UnitPrice / (isRule ? BaitFactor : 2))
             return $"price dropped from {planned.UnitPrice:N0} to {livePrice:N0}";
+        if (isRule)
+            return null;
 
         var payout = PriceAdvisor.Net(livePrice, planned.Quantity, settings);
         if (payout <= planned.Stack.VendorUnitPrice * planned.Quantity)

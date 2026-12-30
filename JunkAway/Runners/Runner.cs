@@ -25,6 +25,9 @@ internal abstract class Runner(IRunnerHost host, string title)
 
     public string Status { get; protected set; } = "Starting";
 
+    /// <summary>Anything worth telling once the run is through.</summary>
+    public string? Outcome { get; protected set; }
+
     public int Total { get; protected set; }
 
     public int Done { get; protected set; }
@@ -161,6 +164,9 @@ internal interface IRunnerHost
 
     /// <summary>Items in the bags that may go into storage: not on ignored pages, and not about to be sold.</summary>
     List<ItemStack> ReadStorableItems();
+
+    /// <summary>Keeps a stack unticked after the plugin moved it to another slot.</summary>
+    void FollowMove(ItemStack stack, uint container, int slot);
 
     /// <summary>Applies the configured order to bags and armoury chest.</summary>
     int ApplyOrder();

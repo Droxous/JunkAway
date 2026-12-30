@@ -129,8 +129,18 @@ public sealed class Plugin : IDalamudPlugin
     private void StartFromCommand(CleanupAction action)
     {
         if (this.app.WhyNot(action) is { } obstacle)
+        {
             Svc.Chat.PrintError(obstacle.Detail, "JunkAway");
+            return;
+        }
+
+        this.app.Refresh();
+        var hasWork = action == CleanupAction.Market
+            ? this.app.Listings.Count > 0
+            : this.app.Verdicts.Any(v => v.Action == action && this.app.IsSelected(v));
+        if (hasWork)
+            this.main.Begin(action);
         else
-            this.app.Start(action);
+            Svc.Chat.Print(this.app.PricesLoading ? "Prices are still loading, please try again in a moment" : "Nothing to do", "JunkAway");
     }
 }

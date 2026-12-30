@@ -29,9 +29,15 @@ internal sealed class TidyRunner(IRunnerHost host, bool mergeStacks, bool stowGe
                 yield return wait;
 
             if (SlotChanged(move.Stack))
+            {
                 this.Done++;
+                this.Host.FollowMove(move.Stack, (uint)move.Container, move.Slot);
+            }
             else
+            {
                 refused.Add((move.Stack.Container, move.Stack.Slot));
+            }
+
             yield return this.Pause;
         }
 
