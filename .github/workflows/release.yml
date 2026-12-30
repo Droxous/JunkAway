@@ -1,0 +1,75 @@
+name: Release
+
+# Builds, tests and publishes the plugin when the version in JunkAway.csproj is new.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}/.dalamud
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version 1.2.0.0 becomes the tag v1.2.0. A release without files, such as one made by hand, still gets them.
+      - name: Check the version
+        id: version
+        run: |
+          version=$(grep -oP '<Version>\K[0-9.]+' JunkAway/JunkAway.csproj)
+          tag="v${version%.0}"
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          files=$(jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .assets[].name' <<< "$releases")
+          if grep -qx repo.json <<< "$files"; then new=false; else new=true; fi
+          echo "$tag is new: $new"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.version.outputs.new == 'true'
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build and test
+        if: steps.version.outputs.new == 'true'
+        run: |
+          curl -sSfL --retry 3 -o dalamud.zip https://goatcorp.github.io/dalamud-distrib/latest.zip
+          unzip -q dalamud.zip -d "$DALAMUD_HOME"
+          dotnet build -c Release
+          dotnet test JunkAway.Core.Tests -c Release --no-build
+
+      # repo.json is the entry that Dalamud and the Aethervault read.
+      - name: Make the files
+        if: steps.version.outputs.new == 'true'
+        run: |
+          awk '/^## /{n++; next} n==1' CHANGELOG.md | sed '/./,$!d' > notes.md
+          test -s notes.md
+          base="https://github.com/$GITHUB_REPOSITORY"
+          jq --arg zip "$base/releases/latest/download/latest.zip" \
+             --arg icon "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/JunkAway/images/icon.png" \
+             --arg updated "$(date +%s)" \
+             --rawfile changelog notes.md \
+             '[. + {DownloadLinkInstall: $zip, DownloadLinkUpdate: $zip, DownloadLinkTesting: $zip, IconUrl: $icon, LastUpdate: $updated, Changelog: ($changelog | rtrimstr("\n"))}]' \
+             JunkAway/bin/Release/JunkAway/JunkAway.json > repo.json
+
+      - name: Publish
+        if: steps.version.outputs.new == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          files="JunkAway/bin/Release/JunkAway/latest.zip repo.json"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" $files --clobber
+          else
+            gh release create "$TAG" $files --target "$GITHUB_SHA" --title "JunkAway ${TAG#v}" --notes-file notes.md --latest
+          fi
