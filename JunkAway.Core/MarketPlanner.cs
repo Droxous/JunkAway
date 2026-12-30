@@ -108,8 +108,18 @@ public static class Repricer
             return new RepriceDecision(null, "already well priced");
         if (price < currentPrice && price < currentPrice * (100L - Math.Clamp(settings.MaxPriceDropPercent, 0, 100)) / 100)
             return new RepriceDecision(null, $"dropped too far, from {currentPrice:N0} to {price:N0}");
+        if (price > currentPrice && WouldLeap(currentPrice, price, stack, listings, settings))
+            return new RepriceDecision(null, $"others ask for far less than {price:N0}");
         if (PriceAdvisor.Net(price, stack.Quantity, settings) <= stack.VendorUnitPrice * stack.Quantity)
             return new RepriceDecision(null, "a vendor would pay more");
         return new RepriceDecision(price, suggestion.Basis);
+    }
+
+    /// <summary>A price that leaps up could never come down again, so that needs a market without cheaper offers.</summary>
+    private static bool WouldLeap(int currentPrice, int price, ItemStack stack, List<LiveListing> listings, MarketSettings settings)
+    {
+        var share = (100L - Math.Clamp(settings.MaxPriceDropPercent, 0, 100)) / 100d;
+        return currentPrice < price * share
+            && listings.Any(l => l is { IsOwn: false, OnMannequin: false, UnitPrice: > 0 } && (!stack.IsHq || l.IsHq) && l.UnitPrice < price * share);
     }
 }

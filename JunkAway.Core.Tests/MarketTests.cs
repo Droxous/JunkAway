@@ -4,6 +4,19 @@ namespace JunkAway.Core.Tests;
 
 public class MarketTests
 {
+    private static MarketQuote Odd(double average, double listing, double elsewhere, double sales = 5) =>
+        Quote() with { Nq = new QualityQuote(listing, average, null, sales, null, elsewhere) };
+
+    [Fact]
+    public void OneCheapSaleDoesNotMakeAnItemWorthless()
+    {
+        Assert.Equal(CleanupAction.Keep, Advisor.Evaluate(Gear(), Odd(1000, 200_000, 180_000, sales: 0.01), new CleanupSettings(), Context()).Action);
+        Assert.Equal(199_999, this.Price(Odd(1000, 200_000, 180_000)));
+
+        // Sales that fit the prices elsewhere still count.
+        Assert.Equal(2000, this.Price(Odd(1000, 200_000, 1200)));
+    }
+
     private readonly MarketSettings settings = new();
 
     // Shortened from a real response for Iron Ingot and an item without home world listings.
@@ -239,6 +252,17 @@ public class ReviewRegressionTests
 
 public class RepriceTests
 {
+    [Fact]
+    public void FollowsAPriceThatHasFallen()
+    {
+        Assert.Equal(299, this.Decide(400, Known, null, Other(300), Other(310), Other(320), Own(400)).NewPrice);
+        Assert.Contains("far less", this.Decide(400, Known, null, Other(300), Other(310), Own(400)).Reason);
+        Assert.Contains("too far", this.Decide(1000, Known, null, Other(300), Other(310), Other(320), Own(1000)).Reason);
+    }
+
+    [Fact]
+    public void RaisesAPriceThatNobodyUndercuts() => Assert.Equal(899, this.Decide(300, Known, null, Other(900), Own(300)).NewPrice);
+
     private static readonly MarketQuote Known = Quote(min: 1000, average: 1000);
     private readonly MarketSettings settings = new();
 

@@ -94,7 +94,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
             }
         }
 
-        this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Set to 0 to ignore item level.", step: 5);
+        this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Below item level 500 it is less in proportion, so 50 means 10 at item level 100. Set to 0 to ignore item level.", step: 5);
         this.Number(
             "levels ahead: keep better gear that your jobs can wear soon",
             this.Cleanup.LevelingRange,

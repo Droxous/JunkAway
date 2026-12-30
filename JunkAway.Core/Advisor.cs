@@ -23,6 +23,7 @@ public enum ProtectionKind
     ExchangeCurrency,
     Collectable,
     QuestItem,
+    Wanted,
 }
 
 public sealed record Protection(ProtectionKind Kind, string Text)
@@ -94,6 +95,9 @@ public sealed record AdvisorContext(
     /// <summary>What the quests in the journal ask for.</summary>
     public IReadOnlySet<uint> QuestItems { get; init; } = new HashSet<uint>();
 
+    /// <summary>What another plugin still needs, such as something it has just crafted.</summary>
+    public IReadOnlySet<uint> WantedItems { get; init; } = new HashSet<uint>();
+
     /// <summary>Desynthesis skill by crafter. Crafters who cannot do it yet are missing.</summary>
     public IReadOnlyDictionary<uint, float> DesynthSkills { get; init; } = new Dictionary<uint, float>();
 
@@ -106,6 +110,8 @@ public sealed record AdvisorContext(
 /// <summary>Decides what should happen to a stack, and why. This is the only place that makes such decisions.</summary>
 public static class Advisor
 {
+    private const double FullMarginItemLevel = 500;
+
     internal const string NoPriceYet = "Market price not checked yet";
 
     public static Verdict Evaluate(ItemStack stack, MarketQuote? quote, CleanupSettings settings, AdvisorContext context)
@@ -357,7 +363,7 @@ public static class Advisor
                 Add(ProtectionKind.Leveling, $"Your {job.Name} can wear this at level {def.EquipLevel}");
             // Whoever names item levels or a rarity in a group rule has already thought about them.
             if (!outgrown && settings.KeepItemLevelMargin > 0 && group is not { MaxItemLevel: > 0 } && context.BestGearsetItemLevel > 0
-                && def.ItemLevel > context.BestGearsetItemLevel - settings.KeepItemLevelMargin)
+                && def.ItemLevel > context.BestGearsetItemLevel - ItemLevelMargin(settings, context))
                 Add(ProtectionKind.ItemLevel, $"Item level {def.ItemLevel} is close to your best gear");
             if (settings.KeepMelded && stack.MateriaCount > 0)
                 Add(ProtectionKind.Melded, stack.MateriaCount == 1 ? "Has materia attached" : $"Has {stack.MateriaCount} materia attached");
@@ -375,6 +381,8 @@ public static class Advisor
             Add(ProtectionKind.ExchangeCurrency, "Can be traded in at an exchange vendor");
         if (settings.KeepQuestItems && context.QuestItems.Contains(def.Id))
             Add(ProtectionKind.QuestItem, "One of your quests asks for it");
+        if (context.WantedItems.Contains(def.Id))
+            Add(ProtectionKind.Wanted, "Another plugin still needs it");
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
         if (!(outgrown && def.EffectiveRarity <= GearUse.HighestRarity) && settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
@@ -384,6 +392,12 @@ public static class Advisor
 
         return list;
     }
+
+    /// <summary>
+    /// Item levels are much closer together at low levels. With the same margin everywhere, nothing from the last twenty levels would ever go.
+    /// </summary>
+    private static int ItemLevelMargin(CleanupSettings settings, AdvisorContext context) =>
+        (int)Math.Ceiling(settings.KeepItemLevelMargin * Math.Min(1, context.BestGearsetItemLevel / FullMarginItemLevel));
 
     /// <summary>Only what the player carries. Whatever is stored away was put there on purpose.</summary>
     private static bool ChecksUse(ItemStack stack, CleanupSettings settings) =>
