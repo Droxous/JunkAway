@@ -43,6 +43,12 @@ public sealed record Verdict
     /// <summary>Things worth knowing that do not change the outcome.</summary>
     public IReadOnlyList<string> Tips { get; init; } = [];
 
+    /// <summary>Why nobody needs this piece of gear, or null when that did not make a difference.</summary>
+    public string? Spare { get; init; }
+
+    /// <summary>True for blue gear from earlier expansions that stays only because the player has not said otherwise.</summary>
+    public bool IsPastEndgame { get; init; }
+
     public ItemRule? Rule { get; init; }
 
     /// <summary>The group rule that applies. Never set together with <see cref="Rule"/>.</summary>
@@ -93,6 +99,18 @@ public sealed record AdvisorContext(
     /// <summary>What desynthesizing a piece usually brings, or null while too little is known about it.</summary>
     public Func<ItemDef, double?> DesynthValue { get; init; } = _ => null;
 
+    /// <summary>The highest level in the game. Below it, all gear is only worn for a while.</summary>
+    public int LevelCap { get; init; } = 100;
+
+    /// <summary>Reads everything in bags, armoury chest and on the character, once it is needed.</summary>
+    public Func<IReadOnlyList<ItemStack>> ReadGear { get; init; } = () => [];
+
+    private GearNeeds? needs;
+
+    /// <summary>Only a rule for one item takes away what a job needs. Group rules leave the best pieces alone.</summary>
+    internal GearNeeds NeedsFor(ItemRules rules) => this.needs ??= new GearNeeds(
+        this.ReadGear(), this.Jobs, this.Gearsets, s => rules.Find(s.Def.Id, s.IsHq) is { Action: not RuleAction.Lock });
+
     public int BestGearsetItemLevel { get; } = Gearsets.Count == 0 ? 0 : Gearsets.Max(g => g.ItemLevel);
 }
 
@@ -103,7 +121,7 @@ public static class Advisor
     {
         var rule = settings.Rules.Find(stack.Def.Id, stack.IsHq);
         var group = settings.Rules.FindGroup(stack);
-        var protections = Protect(stack, rule, group, settings, context);
+        var (protections, spare) = Protect(stack, rule, group, settings, context);
         var price = stack.CanListOnMarket ? PriceAdvisor.Suggest(stack, quote, settings.Market) : null;
         if (price is not null && rule is { MinUnitPrice: > 0 } && price.UnitPrice < rule.MinUnitPrice)
             price = new PriceSuggestion(rule.MinUnitPrice, "your minimum price");
@@ -114,7 +132,10 @@ public static class Advisor
             Action = CleanupAction.Keep,
             Reason = string.Empty,
             Protections = protections,
-            Tips = Tips(stack, protections),
+            Tips = Tips(stack, rule is null ? spare : null),
+            Spare = rule is null ? spare : null,
+            IsPastEndgame = settings is { ReleaseSpareGear: true, ReleasePastEndgame: false } && IsPastEndgame(stack.Def, context) && protections.Count > 0
+                && protections.TrueForAll(p => p.Kind is ProtectionKind.Rarity or ProtectionKind.UniqueUntradable or ProtectionKind.Upgrade or ProtectionKind.Leveling or ProtectionKind.ItemLevel),
             Rule = rule,
             Group = group,
             Quote = quote,
@@ -318,12 +339,25 @@ public static class Advisor
         _ => "A vendor pays the most",
     };
 
-    private static List<Protection> Protect(ItemStack stack, ItemRule? rule, GroupRule? group, CleanupSettings settings, AdvisorContext context)
+    private static (List<Protection> Protections, string? Spare) Protect(ItemStack stack, ItemRule? rule, GroupRule? group, CleanupSettings settings, AdvisorContext context)
     {
         var def = stack.Def;
         var list = new List<Protection>();
 
         void Add(ProtectionKind kind, string text) => list.Add(new Protection(kind, text));
+
+        var isOutgrown = false;
+        var hasLetGo = false;
+        string? spare = null;
+
+        // What would hold anything else back does not count for gear that is easy to come by again.
+        void AddUnless(bool isReleased, ProtectionKind kind, string text)
+        {
+            if (isReleased)
+                hasLetGo = true;
+            else
+                Add(kind, text);
+        }
 
         if (rule?.Action == RuleAction.Lock)
             Add(ProtectionKind.Locked, "Locked by you");
@@ -340,14 +374,34 @@ public static class Advisor
 
         if (def.IsGear)
         {
-            if (settings.KeepUpgrades && FindUpgrade(def, context) is { } upgrade)
-                Add(ProtectionKind.Upgrade, $"Upgrade for {upgrade.Name} (item level {def.ItemLevel})");
-            if (settings.LevelingRange > 0 && FindGrowth(def, context, settings.LevelingRange) is { } job)
-                Add(ProtectionKind.Leveling, $"Your {job.Name} can wear this at level {def.EquipLevel}");
+            var upgrade = settings.KeepUpgrades ? FindUpgrade(def, context) : null;
+            var growth = settings.LevelingRange > 0 ? FindGrowth(def, context, settings.LevelingRange) : null;
+            isOutgrown = IsOutgrown(def, settings, context);
+            if (!isOutgrown)
+            {
+                if (upgrade is not null)
+                    Add(ProtectionKind.Upgrade, $"Upgrade for {upgrade.Name} (item level {def.ItemLevel})");
+                if (growth is not null)
+                    Add(ProtectionKind.Leveling, $"Your {growth.Name} can wear this at level {def.EquipLevel}");
+            }
+            else if (context.NeedsFor(settings.Rules).Find(stack, settings.LevelingRange, n => IsWorthKeeping(stack, n, settings)) is { } need)
+            {
+                Add(
+                    need.IsWearable ? ProtectionKind.Upgrade : ProtectionKind.Leveling,
+                    !need.IsWearable ? $"The best you have for your {need.Job.Name} at level {def.EquipLevel}"
+                    : need.HasSet ? $"The best you have for your {need.Job.Name}"
+                    : $"Your {need.Job.Name} has no gear set and may need this");
+            }
+            else
+            {
+                spare = WhySpare(stack, settings, isBetterThanSet: upgrade is not null || growth is not null);
+                hasLetGo = upgrade is not null || growth is not null;
+            }
+
             // Whoever names item levels or a rarity in a group rule has already thought about them.
             if (settings.KeepItemLevelMargin > 0 && group is not { MaxItemLevel: > 0 } && context.BestGearsetItemLevel > 0
                 && def.ItemLevel > context.BestGearsetItemLevel - settings.KeepItemLevelMargin)
-                Add(ProtectionKind.ItemLevel, $"Item level {def.ItemLevel} is close to your best gear");
+                AddUnless(isOutgrown, ProtectionKind.ItemLevel, $"Item level {def.ItemLevel} is close to your best gear");
             if (settings.KeepMelded && stack.MateriaCount > 0)
                 Add(ProtectionKind.Melded, stack.MateriaCount == 1 ? "Has materia attached" : $"Has {stack.MateriaCount} materia attached");
             if (settings.KeepSpiritbound && stack.Spiritbond >= ItemStack.FullSpiritbond)
@@ -365,12 +419,36 @@ public static class Advisor
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
         if (settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
-            Add(ProtectionKind.Rarity, "Rare item");
+            AddUnless(isOutgrown && def.EffectiveRarity == 3, ProtectionKind.Rarity, "Rare item");
         if (settings.KeepUniqueUntradable && def is { Unique: true, Untradable: true })
-            Add(ProtectionKind.UniqueUntradable, "Unique and untradable, hard to replace");
+            AddUnless(isOutgrown, ProtectionKind.UniqueUntradable, "Unique and untradable, hard to replace");
 
-        return list;
+        return (list, list.Count == 0 && hasLetGo ? spare : null);
     }
+
+    /// <summary>True for gear below the level cap that is easy to come by again, so that only the best pieces are worth their slot.</summary>
+    public static bool IsOutgrown(ItemDef def, CleanupSettings settings, AdvisorContext context) =>
+        settings.ReleaseSpareGear && def.EquipLevel < context.LevelCap && (def.CanBeEarnedAgain || (settings.ReleasePastEndgame && IsPastEndgame(def, context)));
+
+    /// <summary>Blue gear that was the best there was until the next expansion came along.</summary>
+    public static bool IsPastEndgame(ItemDef def, AdvisorContext context) =>
+        def is { IsGear: true, EffectiveRarity: 3, EquipLevel: >= 50, ArmoireStorable: false } && def.EquipLevel % 10 == 0 && def.EquipLevel < context.LevelCap;
+
+    /// <summary>Without a gear set, nobody can tell what a job wears, so its best pieces stay whatever their level.</summary>
+    private static bool IsWorthKeeping(ItemStack stack, GearNeed need, CleanupSettings settings) =>
+        (need.IsWearable ? settings.KeepUpgrades : settings.LevelingRange > 0)
+        && ((need.IsWearable && !need.HasSet) || (stack.Def.EquipLevel >= settings.SpareGearLevel && !IsSoldForGil(stack)));
+
+    /// <summary>Vendors only ever sell normal quality.</summary>
+    private static bool IsSoldForGil(ItemStack stack) => stack.Def.SoldForGil && !stack.IsHq;
+
+    private static string WhySpare(ItemStack stack, CleanupSettings settings, bool isBetterThanSet) => stack.Def switch
+    {
+        _ when !isBetterThanSet => "Spare gear: no job of yours needs it",
+        { EquipLevel: var level } when level < settings.SpareGearLevel => $"Spare gear: level {level} gear is quickly outgrown",
+        _ when IsSoldForGil(stack) => "Spare gear: vendors sell this for gil",
+        _ => "Spare gear: you have something better for every job that can wear it",
+    };
 
     /// <summary>Finds a gear set that would gain item level from this piece on a job that can wear it right now.</summary>
     private static GearsetInfo? FindUpgrade(ItemDef def, AdvisorContext context) =>
@@ -387,7 +465,7 @@ public static class Advisor
 
         foreach (var gearset in context.Gearsets)
         {
-            if (!context.Jobs.TryGetValue(gearset.JobId, out var job) || (def.JobMask & job.Mask) == 0 || !hasLevel(job))
+            if (!context.Jobs.TryGetValue(gearset.JobId, out var job) || !def.Suits(job) || !hasLevel(job))
                 continue;
 
             if (!gearset.SlotItemLevels.TryGetValue(slot, out var current))
@@ -405,9 +483,11 @@ public static class Advisor
         return null;
     }
 
-    private static List<string> Tips(ItemStack stack, List<Protection> protections)
+    private static List<string> Tips(ItemStack stack, string? spare)
     {
         var tips = new List<string>();
+        if (spare is not null)
+            tips.Add(spare);
         if (stack.Def is { Marketable: true, IsGear: true } && !stack.CanListOnMarket)
             tips.Add("Has been worn, so it can no longer be listed on the market");
         return tips;

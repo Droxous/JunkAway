@@ -7,18 +7,44 @@ using JunkAway.Core;
 namespace JunkAway.UI;
 
 /// <summary>The easiest way to a number of free bag slots, and what has piled up in the saddlebag and with retainers.</summary>
-internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Action<CleanupAction> begin)
+internal sealed class MakeRoomPage
 {
+    private readonly IApp app;
+    private readonly Widgets ui;
+    private readonly RunBanner banner;
+    private readonly Action<CleanupAction> begin;
+    private readonly ArmouryView armoury;
+    private bool showArmoury;
+
+    public MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Action<CleanupAction> begin)
+    {
+        (this.app, this.ui, this.banner, this.begin) = (app, ui, banner, begin);
+        this.armoury = new ArmouryView(app, ui, this.DrawStep);
+    }
+
     private const int MostSlots = 140;
 
     private int wanted = 20;
 
     public void Draw()
     {
-        ui.Heading("Make room", "Say how many bag slots you need, and see the least painful way to get them.");
-        banner.Draw();
+        this.ui.Heading("Make room", this.showArmoury
+            ? "Spare gear piles up here. See what no job of yours needs anymore."
+            : "Say how many bag slots you need, and see the least painful way to get them.");
+        this.banner.Draw();
+        if (this.ui.Chip("Bags", null, !this.showArmoury, Theme.Accent))
+            this.showArmoury = false;
+        ImGui.SameLine();
+        if (this.ui.Chip("Armoury chest", null, this.showArmoury, Theme.Accent))
+            this.showArmoury = true;
 
-        var spacing = 18 * app.Scale;
+        if (this.showArmoury)
+        {
+            this.armoury.Draw();
+            return;
+        }
+
+        var spacing = 18 * this.app.Scale;
         var width = (ImGui.GetContentRegionAvail().X - spacing) * 0.58f;
         using (var left = ImRaii.Child("plan", new Vector2(width, 0)))
         {
@@ -47,21 +73,21 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
 
     private void DrawPlan()
     {
-        ImGui.Dummy(ui.S(0, 2));
+        ImGui.Dummy(this.ui.S(0, 2));
         ImGui.AlignTextToFramePadding();
         ImGui.Text("Free up");
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(110 * app.Scale);
+        ImGui.SetNextItemWidth(110 * this.app.Scale);
         if (ImGui.InputInt("##wanted", ref this.wanted, 1, 10))
             this.wanted = Math.Clamp(this.wanted, 1, MostSlots);
         ImGui.SameLine();
-        var free = MostSlots - app.Verdicts.Count(v => v.Stack.Area == BagArea.Inventory);
+        var free = MostSlots - this.app.Verdicts.Count(v => v.Stack.Area == BagArea.Inventory);
         ImGui.Text("slots");
         ImGui.SameLine();
         Widgets.Text($"({free} are free now)", Theme.Faint);
 
-        var plan = app.PlanSpace(this.wanted);
-        ui.ProgressBar(plan.Slots / (float)plan.Wanted, plan.IsEnough ? Theme.Market : Theme.Vendor, 4);
+        var plan = this.app.PlanSpace(this.wanted);
+        this.ui.ProgressBar(plan.Slots / (float)plan.Wanted, plan.IsEnough ? Theme.Market : Theme.Vendor, 4);
         Widgets.Wrapped(
             plan.IsEnough
                 ? plan.Steps.Count == 1 ? "This one step is enough:" : $"These {plan.Steps.Count} steps are enough, from the easiest to the hardest:"
@@ -82,17 +108,17 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
         var (icon, color, title) = Describe(step);
         using var id = ImRaii.PushId($"{step.Kind}{step.Action}");
         using (ImRaii.PushColor(ImGuiCol.ChildBg, Theme.Panel))
-        using (ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(14, 10)))
-        using (var panel = ImRaii.Child("step", new Vector2(0, ImGui.GetTextLineHeightWithSpacing() + ImGui.GetFrameHeight() + (18 * app.Scale)), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar))
+        using (ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, this.ui.S(14, 10)))
+        using (var panel = ImRaii.Child("step", new Vector2(0, ImGui.GetTextLineHeightWithSpacing() + ImGui.GetFrameHeight() + (18 * this.app.Scale)), false, ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.NoScrollbar))
         {
             if (!panel)
                 return;
 
-            var buttonWidth = 170 * app.Scale;
+            var buttonWidth = 170 * this.app.Scale;
             var top = ImGui.GetCursorPosY();
             using (ImRaii.Group())
             {
-                ui.Icon(icon, color);
+                this.ui.Icon(icon, color);
                 ImGui.SameLine();
                 ImGui.Text(title);
                 Widgets.Text($"Frees {step.Slots} {(step.Slots == 1 ? "slot" : "slots")}", Theme.Muted);
@@ -112,30 +138,30 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
 
     private void DrawStepButton(SpaceStep step, Vector4 color, float width)
     {
-        var isIdle = app.Run is not { IsRunning: true };
+        var isIdle = this.app.Run is not { IsRunning: true };
         switch (step.Kind)
         {
             case SpaceStepKind.Merge:
-                if (ui.Button("go", FontAwesomeIcon.Play, "Combine", color, isIdle, width))
-                    app.MakeRoom(stowGear: false);
+                if (this.ui.Button("go", FontAwesomeIcon.Play, "Combine", color, isIdle, width))
+                    this.app.MakeRoom(stowGear: false);
                 break;
             case SpaceStepKind.Stow:
-                if (ui.Button("go", FontAwesomeIcon.Play, "Stow gear", color, isIdle, width))
-                    app.MakeRoom(stowGear: true);
+                if (this.ui.Button("go", FontAwesomeIcon.Play, "Stow gear", color, isIdle, width))
+                    this.app.MakeRoom(stowGear: true);
                 break;
-            case SpaceStepKind.Store when app.WhyNotStore is { } obstacle:
-                ui.Notice(FontAwesomeIcon.InfoCircle, "Open the storage", obstacle, width);
+            case SpaceStepKind.Store when this.app.WhyNotStore is { } obstacle:
+                this.ui.Notice(FontAwesomeIcon.InfoCircle, "Open the storage", obstacle, width);
                 break;
             case SpaceStepKind.Store:
-                if (ui.Button("go", FontAwesomeIcon.Play, "Store", color, isIdle, width))
-                    app.StoreDuplicates();
+                if (this.ui.Button("go", FontAwesomeIcon.Play, "Store", color, isIdle, width))
+                    this.app.StoreDuplicates();
                 break;
             case SpaceStepKind.CleanUp when step.Action is { } action:
-                if (app.WhyNot(action) is { } reason)
-                    ui.Notice(FontAwesomeIcon.InfoCircle, reason.Short, reason.Detail, width);
-                else if (ui.Button("go", FontAwesomeIcon.Play, "Start", color, width: width))
-                    begin(action);
-                ui.Tooltip("Works on everything that is ticked for this on the clean-up page");
+                if (this.app.WhyNot(action) is { } reason)
+                    this.ui.Notice(FontAwesomeIcon.InfoCircle, reason.Short, reason.Detail, width);
+                else if (this.ui.Button("go", FontAwesomeIcon.Play, "Start", color, width: width))
+                    this.begin(action);
+                this.ui.Tooltip("Works on everything that is ticked for this on the clean-up page");
                 break;
         }
     }
@@ -143,10 +169,10 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
     private void DrawItems(IReadOnlyList<Verdict> items)
     {
         const int most = 12;
-        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, ui.S(12, 10)).Push(ImGuiStyleVar.ItemSpacing, ui.S(8, 4));
+        using var padding = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, this.ui.S(12, 10)).Push(ImGuiStyleVar.ItemSpacing, this.ui.S(8, 4));
         using var tooltip = ImRaii.Tooltip();
         foreach (var item in items.Take(most))
-            ui.ItemName(item.Stack.Def, item.Stack.IsHq, item.Stack.Quantity);
+            this.ui.ItemName(item.Stack.Def, item.Stack.IsHq, item.Stack.Quantity);
         if (items.Count > most)
             Widgets.Text($"and {items.Count - most} more", Theme.Muted);
     }
@@ -154,57 +180,57 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
     /// <summary>Nothing speaks for keeping these but the lack of a better idea, so the player has to decide.</summary>
     private void DrawSuggestions(IReadOnlyList<Verdict> items)
     {
-        var comboWidth = 170 * app.Scale;
+        var comboWidth = 170 * this.app.Scale;
         foreach (var item in items)
         {
             var stack = item.Stack;
             using var id = ImRaii.PushId($"{stack.Container}/{stack.Slot}");
-            var size = 32 * app.Scale;
+            var size = 32 * this.app.Scale;
             var top = ImGui.GetCursorPosY();
-            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (14 * app.Scale));
-            ui.ItemIcon(stack, size);
-            ImGui.SameLine(0, 10 * app.Scale);
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + (14 * this.app.Scale));
+            this.ui.ItemIcon(stack, size);
+            ImGui.SameLine(0, 10 * this.app.Scale);
             var origin = ImGui.GetCursorScreenPos();
-            ImGui.PushClipRect(origin, origin + new Vector2(ImGui.GetContentRegionAvail().X - comboWidth - (22 * app.Scale), size + (8 * app.Scale)), true);
+            ImGui.PushClipRect(origin, origin + new Vector2(ImGui.GetContentRegionAvail().X - comboWidth - (22 * this.app.Scale), size + (8 * this.app.Scale)), true);
             using (ImRaii.Group())
-            using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, ui.S(8, 0)))
+            using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, this.ui.S(8, 0)))
             {
-                ui.ItemName(stack.Def, stack.IsHq, stack.Quantity);
+                this.ui.ItemName(stack.Def, stack.IsHq, stack.Quantity);
                 Widgets.Text(item.Reason, Theme.Faint);
             }
 
             ImGui.PopClipRect();
             if (ImGui.IsItemHovered())
-                ui.Tooltip(item.Reason);
+                this.ui.Tooltip(item.Reason);
 
-            ImGui.SameLine(ImGui.GetContentRegionMax().X - comboWidth - (14 * app.Scale));
+            ImGui.SameLine(ImGui.GetContentRegionMax().X - comboWidth - (14 * this.app.Scale));
             ImGui.SetCursorPosY(top + ((size - ImGui.GetFrameHeight()) / 2));
             ImGui.SetNextItemWidth(comboWidth);
             using (var combo = ImRaii.Combo("##rule", "What to do?"))
             {
                 if (combo)
-                    RuleMenu.Draw(stack.Def, null, action => app.SetRule(stack.Def.Id, stack.IsHq, action));
+                    RuleMenu.Draw(stack.Def, null, action => this.app.SetRule(stack.Def.Id, stack.IsHq, action));
             }
 
-            ImGui.SetCursorPosY(top + size + (8 * app.Scale));
+            ImGui.SetCursorPosY(top + size + (8 * this.app.Scale));
         }
     }
 
     private void DrawStorages()
     {
-        var junk = app.Storages.Sum(s => s.Junk.Count());
-        ui.SectionTitle("In storage", "Things you would not keep in your bags take up room here too. Fetch them, and they show up on the clean-up page.");
-        var obstacle = app.WhyNotFetch;
-        var width = 170 * app.Scale;
+        var junk = this.app.Storages.Sum(s => s.Junk.Count());
+        this.ui.SectionTitle("In storage", "Things you would not keep in your bags take up room here too. Fetch them, and they show up on the clean-up page.");
+        var obstacle = this.app.WhyNotFetch;
+        var width = 170 * this.app.Scale;
         if (obstacle is not null)
-            ui.Notice(FontAwesomeIcon.InfoCircle, obstacle.Short, obstacle.Detail, width);
-        else if (ui.Button("fetch", FontAwesomeIcon.Download, "Fetch junk", Theme.Accent, width: width))
-            app.FetchJunk();
-        ui.Tooltip("Brings junk from the open saddlebag or retainer to your bags. With the list of your retainers open, all of them are visited. Nothing is sold yet, and five bag slots stay free.");
+            this.ui.Notice(FontAwesomeIcon.InfoCircle, obstacle.Short, obstacle.Detail, width);
+        else if (this.ui.Button("fetch", FontAwesomeIcon.Download, "Fetch junk", Theme.Accent, width: width))
+            this.app.FetchJunk();
+        this.ui.Tooltip("Brings junk from the open saddlebag or retainer to your bags. With the list of your retainers open, all of them are visited. Nothing is sold yet, and five bag slots stay free.");
 
-        if (app.Storages.Count == 0)
+        if (this.app.Storages.Count == 0)
         {
-            ImGui.Dummy(ui.S(0, 2));
+            ImGui.Dummy(this.ui.S(0, 2));
             Widgets.Wrapped("Open your saddlebag or a retainer's inventory once, and what is in there shows up here until you log out.", Theme.Faint);
             return;
         }
@@ -214,11 +240,11 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
         if (!list)
             return;
 
-        foreach (var storage in app.Storages)
+        foreach (var storage in this.app.Storages)
         {
             using var id = ImRaii.PushId(storage.Name);
             var items = storage.Junk.OrderBy(v => v.Action).ThenByDescending(v => v.Value).ToList();
-            ImGui.Dummy(ui.S(0, 2));
+            ImGui.Dummy(this.ui.S(0, 2));
             ImGui.Text(storage.Name);
             ImGui.SameLine();
             Widgets.Text($"{storage.Items.Count} of {storage.Size} slots used", Theme.Faint);
@@ -226,17 +252,17 @@ internal sealed class MakeRoomPage(IApp app, Widgets ui, RunBanner banner, Actio
             {
                 var amount = item.Action == CleanupAction.Deliver ? $"{item.Value:N0} seals" : item.Value > 0 ? Widgets.ShortGil(item.Value) : string.Empty;
                 var origin = ImGui.GetCursorScreenPos();
-                ImGui.PushClipRect(origin, origin + new Vector2(ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(amount).X - (10 * app.Scale), ImGui.GetTextLineHeightWithSpacing()), true);
+                ImGui.PushClipRect(origin, origin + new Vector2(ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(amount).X - (10 * this.app.Scale), ImGui.GetTextLineHeightWithSpacing()), true);
                 using (ImRaii.Group())
                 {
                     var size = ImGui.GetTextLineHeight();
-                    ui.ItemIcon(item.Stack, size);
+                    this.ui.ItemIcon(item.Stack, size);
                     ImGui.SameLine();
-                    ui.ItemName(item.Stack.Def, item.Stack.IsHq, item.Stack.Quantity);
+                    this.ui.ItemName(item.Stack.Def, item.Stack.IsHq, item.Stack.Quantity);
                 }
 
                 ImGui.PopClipRect();
-                ui.Tooltip(item.Reason);
+                this.ui.Tooltip(item.Reason);
                 ImGui.SameLine(ImGui.GetContentRegionMax().X - ImGui.CalcTextSize(amount).X);
                 Widgets.Text(amount, Theme.ForAction(item.Action));
             }

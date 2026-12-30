@@ -544,6 +544,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     {
         CanDeliver = GrandCompany.CanDeliver,
         DesynthSkills = Desynthesis.ReadSkills(this.Jobs),
+        LevelCap = this.catalog.LevelCap,
+        ReadGear = () => this.reader.Read([.. InventoryReader.Bags, .. InventoryReader.Armoury, InventoryType.EquippedItems]),
         DesynthValue = def => this.yields.Estimate(def, this.MaterialValue),
     };
 
@@ -572,6 +574,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private Verdict EvaluateStored(ItemStack stack, AdvisorContext context)
     {
         var verdict = this.Evaluate(stack, context);
+        if (verdict is { Spare: not null, Action: not CleanupAction.Keep })
+            return verdict with { Action = CleanupAction.Keep, Reason = "Spare gear is not in the way here" };
         return verdict.Action != CleanupAction.Keep && this.Config.Cleanup.Rules.AmountToKeep(stack.Def.Id) > 0
             ? verdict with { Action = CleanupAction.Keep, Reason = "You want to keep some of these" }
             : verdict;
@@ -806,7 +810,9 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             else if (!this.dirty && !this.market.IsLoading && this.seenMarketVersion == this.market.Version && this.WhyNot(CleanupAction.Vendor) is null)
             {
                 this.autoSellUntil = null;
-                this.Start(CleanupAction.Vendor);
+
+                // Whether spare gear may go is for the player to say, and nobody gets asked here.
+                this.Start(CleanupAction.Vendor, this.TargetsOf(CleanupAction.Vendor).Where(v => v.Spare is null).ToList(), []);
             }
         }
 

@@ -303,6 +303,17 @@ public sealed class CleanupSettings
     /// <summary>Keep gear that a job with a gear set can wear within this many levels. Zero turns it off.</summary>
     public int LevelingRange { get; set; } = 5;
 
+    /// <summary>
+    /// Below the level cap, keep only the gear that a job would really put on, and not everything that is better than what it wears.
+    /// </summary>
+    public bool ReleaseSpareGear { get; set; } = true;
+
+    /// <summary>Spare gear below this level is not kept for anyone with a gear set, as it is outgrown within hours.</summary>
+    public int SpareGearLevel { get; set; } = 50;
+
+    /// <summary>Treat blue gear from earlier expansions like any other spare gear.</summary>
+    public bool ReleasePastEndgame { get; set; }
+
     /// <summary>Refuse to vendor anything automatically that would earn at least this much on the market.</summary>
     public int VendorGuard { get; set; } = 5000;
 

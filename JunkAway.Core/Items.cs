@@ -74,6 +74,11 @@ public sealed record JobInfo(uint Id, string Abbreviation, string Name, JobRole 
 {
     public ulong Mask => 1UL << (int)this.Id;
 
+    public MainStats MainStat { get; init; }
+
+    /// <summary>True for classes that turn into a job, such as Gladiator. Both share one level.</summary>
+    public bool IsBaseClass { get; init; }
+
     /// <summary>The game groups jobs in bands of its UI priority column, which also covers crafters and gatherers.</summary>
     public static JobRole RoleFromPriority(int uiPriority) => uiPriority switch
     {
@@ -117,6 +122,12 @@ public sealed record ItemDef
     /// <summary>Bit per ClassJob row id that may equip this item.</summary>
     public ulong JobMask { get; init; }
 
+    /// <summary>None for gear that raises nothing in particular, which is all the same to everyone.</summary>
+    public MainStats Stats { get; init; }
+
+    /// <summary>True when a vendor sells it for gil.</summary>
+    public bool SoldForGil { get; init; }
+
     /// <summary>What a vendor pays for one normal quality item.</summary>
     public uint VendorPrice { get; init; }
 
@@ -150,6 +161,17 @@ public sealed record ItemDef
     public bool CanBeDesynthesized => this.IsGear && this.DesynthJobId > 0;
 
     public bool CanBeDelivered => this.IsGear && this.ExpertDeliverySeals > 0;
+
+    /// <summary>
+    /// True for crafted gear and for what dungeons, quests and the Grand Company hand out along the way. Raid and tomestone gear is rarer.
+    /// Relics, job armor, event tools and gear from before the game's relaunch are worth nothing to vendors or cannot be desynthesized.
+    /// </summary>
+    public bool CanBeEarnedAgain =>
+        this.IsGear && this.EquipLevel > 1 && this.VendorPrice > 0 && this.EffectiveRarity <= 2 && (!this.Untradable || this.DesynthJobId > 0);
+
+    /// <summary>True when the job can wear it, sooner or later, and gets something out of it.</summary>
+    public bool Suits(JobInfo job) =>
+        (this.JobMask & job.Mask) != 0 && (this.Stats == MainStats.None || job.MainStat == MainStats.None || (this.Stats & job.MainStat) != 0);
 
     public bool IsGear => this.Slot is not null && this.Kind != ItemKind.SoulCrystal;
 }

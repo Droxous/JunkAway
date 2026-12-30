@@ -41,6 +41,9 @@ public sealed record StorageView(string Name, int Size, bool IsOpen, IReadOnlyLi
 
 public static class SpacePlanner
 {
+    /// <summary>Free slots that every section of the armoury chest keeps. In a full one, there is no room to change jobs.</summary>
+    public const int ArmouryReserve = 3;
+
     /// <param name="verdicts">Items in the bags. Others are ignored.</param>
     /// <param name="armouryFree">Free armoury chest slots by gear slot.</param>
     /// <param name="mayMove">False for stacks on pages that the player wants left alone. They can still be sold.</param>
@@ -95,7 +98,7 @@ public static class SpacePlanner
         return verdicts
             .Where(v => v.Action == CleanupAction.Keep && v.Stack.Def.Slot is not null)
             .GroupBy(v => v.Stack.Def.Slot!.Value)
-            .SelectMany(group => group.Take(free.GetValueOrDefault(group.Key)))
+            .SelectMany(group => group.Take(Math.Max(0, free.GetValueOrDefault(group.Key) - ArmouryReserve)))
             .ToList();
     }
 

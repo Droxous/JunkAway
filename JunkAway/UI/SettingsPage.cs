@@ -101,6 +101,31 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
             100,
             v => this.Cleanup.LevelingRange = v,
             help: "Only for jobs with a gear set, and only if the gear is better than what is in there. Set to 0 to switch it off.");
+
+        ui.SectionTitle(
+            "Spare gear",
+            "While you level, almost everything is better than what some job wears. Keeping all of it fills the armoury chest.");
+        this.Toggle(
+            "Let go of spare gear that is easy to get again",
+            this.Cleanup.ReleaseSpareGear,
+            v => this.Cleanup.ReleaseSpareGear = v,
+            "Below the level cap, only the best piece per job and slot stays, and two rings. Covers crafted gear and what dungeons, quests and your Grand Company hand out. Gear sets, relics, job armor, materia, glamours and locks stay safe. Selling when a vendor opens leaves spare gear alone.");
+        if (!this.Cleanup.ReleaseSpareGear)
+            return;
+
+        this.Number(
+            "is the lowest gear level worth keeping spare pieces for",
+            this.Cleanup.SpareGearLevel,
+            0,
+            100,
+            v => this.Cleanup.SpareGearLevel = v,
+            help: "Anything below is outgrown within hours. Jobs without a gear set still keep their best pieces. Set to 0 to keep the best piece at every level.",
+            step: 5);
+        this.Toggle(
+            "Let go of blue gear from earlier expansions too",
+            this.Cleanup.ReleasePastEndgame,
+            v => this.Cleanup.ReleasePastEndgame = v,
+            "Raid, trial and tomestone gear of level 50, 60, 70, 80 and 90. Many players keep it for glamours, and some of it takes a while to get back.");
     }
 
     private void DrawPolicies()

@@ -129,9 +129,10 @@ public class AdvisorTests
     [Fact]
     public void GearCloseToTheBestSetIsKept()
     {
+        static ItemStack AtCap(int itemLevel) => Gear(itemLevel: itemLevel) with { Def = Gear(itemLevel: itemLevel).Def with { EquipLevel = 100 } };
         var best = Gearset(19, 700, (GearSlot.Head, 700));
-        Assert.Equal(CleanupAction.Keep, this.Evaluate(Gear(itemLevel: 680), Quote(), best).Action);
-        Assert.Equal(CleanupAction.Vendor, this.Evaluate(Gear(itemLevel: 600), Quote(), best).Action);
+        Assert.Equal(CleanupAction.Keep, this.Evaluate(AtCap(680), Quote(), best).Action);
+        Assert.Equal(CleanupAction.Vendor, this.Evaluate(AtCap(600), Quote(), best).Action);
     }
 
     public static TheoryData<string, ProtectionKind> SoftCases => new()
