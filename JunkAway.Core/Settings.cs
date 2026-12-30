@@ -287,6 +287,8 @@ public sealed class CleanupSettings
 
     public bool KeepUpgrades { get; set; } = true;
 
+    public bool KeepQuestItems { get; set; } = true;
+
     public bool KeepArmoire { get; set; } = true;
 
     public bool KeepPersonalized { get; set; } = true;
