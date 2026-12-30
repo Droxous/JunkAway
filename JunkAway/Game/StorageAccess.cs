@@ -19,6 +19,10 @@ internal static unsafe class StorageAccess
         ? [InventoryType.SaddleBag1, InventoryType.SaddleBag2, InventoryType.PremiumSaddleBag1, InventoryType.PremiumSaddleBag2]
         : [InventoryType.SaddleBag1, InventoryType.SaddleBag2];
 
+    public static bool IsStorage(InventoryType type) =>
+        RetainerPages.Contains(type)
+        || type is InventoryType.SaddleBag1 or InventoryType.SaddleBag2 or InventoryType.PremiumSaddleBag1 or InventoryType.PremiumSaddleBag2;
+
     public static bool IsRetainerOpen =>
         (GameUi.IsOpen("InventoryRetainer") || GameUi.IsOpen("InventoryRetainerLarge")) && AgentRetainer.Instance()->IsAgentActive();
 

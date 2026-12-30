@@ -47,6 +47,9 @@ public enum BagArea
     Inventory,
     Armoury,
     Equipped,
+
+    /// <summary>Saddlebag or retainer.</summary>
+    Storage,
 }
 
 /// <summary>Order matches the slot order of the game's gear sets, so values double as indices there.</summary>
@@ -141,6 +144,9 @@ public sealed record ItemDef
     /// <summary>Aetherial gear has a high number, but is as common as green gear.</summary>
     public int EffectiveRarity => this.Rarity == 7 ? 2 : this.Rarity;
 
+    /// <summary>False for the few pieces of gear that never yield materia.</summary>
+    public bool YieldsMateria { get; init; }
+
     public bool CanBeDesynthesized => this.IsGear && this.DesynthJobId > 0;
 
     public bool CanBeDelivered => this.IsGear && this.ExpertDeliverySeals > 0;
@@ -206,6 +212,9 @@ public sealed record ItemStack
     public bool CanDesynth => this.Def.CanBeDesynthesized;
 
     public bool CanDiscard => !this.Def.Indisposable;
+
+    /// <summary>Melded gear is left out. It stays with the player anyway, and nobody wants to see its materia at risk.</summary>
+    public bool CanExtract => this.Def is { IsGear: true, YieldsMateria: true } && this.Spiritbond >= FullSpiritbond && this.MateriaCount == 0 && !this.IsCollectable;
 
     /// <summary>True when the other stack is still the same thing in the same place.</summary>
     public bool IsSameAs(ItemStack? other) =>

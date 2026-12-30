@@ -15,6 +15,8 @@ internal sealed class DesynthRunner : Runner
         this.Total = targets.Count;
     }
 
+    public override CleanupAction? Action => CleanupAction.Desynth;
+
     public override IEnumerable<float> Execute()
     {
         foreach (var target in this.targets)
@@ -52,13 +54,14 @@ internal sealed class DesynthRunner : Runner
                 yield return wait;
             if (!GameUi.IsOpen("SalvageDialog") || !IsRightItem())
             {
-                Svc.Log.Warning($"Wanted to desynthesize {(stack.Container, stack.Slot)}, but the game has {Desynthesis.Pending}");
+                this.Note($"Wanted to desynthesize {(stack.Container, stack.Slot)}, but the game has {Desynthesis.Pending}");
                 Desynthesis.CloseWindows();
                 this.Fail(stack, "the desynthesis window did not open for it");
                 yield return this.Pause;
                 continue;
             }
 
+            var before = InventoryReader.CountAll();
             yield return this.Pause;
             if (!IsRightItem())
                 throw new RunAbortedException("Another item was picked in the meantime");
@@ -66,7 +69,8 @@ internal sealed class DesynthRunner : Runner
             Desynthesis.Confirm();
             foreach (var wait in WaitFor(() => SlotChanged(stack), 10))
                 yield return wait;
-            if (SlotChanged(stack))
+            var succeeded = SlotChanged(stack);
+            if (succeeded)
                 this.Succeed(stack, CleanupAction.Desynth, 1, 0);
             else
                 this.Fail(stack, "the game did not desynthesize it");
@@ -79,6 +83,17 @@ internal sealed class DesynthRunner : Runner
                 Desynthesis.CloseWindows();
             }
             while (Desynthesis.IsWorking && DateTime.UtcNow < end);
+
+            if (!succeeded)
+                continue;
+
+            // Whatever is new in the bags came out of it.
+            var results = InventoryReader.CountAll()
+                .Select(e => (ItemId: e.Key, Quantity: e.Value - before.GetValueOrDefault(e.Key)))
+                .Where(e => e.Quantity > 0)
+                .ToList();
+            this.Host.LearnDesynthesis(stack.Def, results);
+            this.Note($"Results: {string.Join(", ", results.Select(r => $"{this.Host.FindItem(r.ItemId)?.Name} x{r.Quantity}"))}");
         }
     }
 

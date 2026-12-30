@@ -41,6 +41,24 @@ internal interface IApp
 
     IReadOnlyList<PlannedListing> Listings { get; }
 
+    /// <summary>Gear that is ready to yield materia.</summary>
+    IReadOnlyList<Verdict> Extractable { get; }
+
+    /// <summary>Retainers and saddlebag, as far as they have been opened since logging in.</summary>
+    IReadOnlyList<StorageView> Storages { get; }
+
+    /// <summary>What the retainers of all characters have for sale, and what they have sold.</summary>
+    SalesLedger Ledger { get; }
+
+    /// <summary>The character that is logged in, as <see cref="RetainerListings.Owner"/> has it.</summary>
+    ulong Character { get; }
+
+    /// <summary>Listings that would better make room for something else.</summary>
+    IReadOnlyList<Swap> Swaps { get; }
+
+    /// <summary>Unused market slots, or null until all retainers have been looked at.</summary>
+    int? FreeMarketSlots { get; }
+
     IReadOnlyDictionary<uint, JobInfo> Jobs { get; }
 
     IReadOnlyList<OrganizeSection> Sections { get; }
@@ -78,6 +96,33 @@ internal interface IApp
 
     /// <summary>Moves items onto the stacks that the open saddlebag or the retainers already have of them.</summary>
     void StoreDuplicates();
+
+    /// <summary>The least valuable item that an action could be tried out with.</summary>
+    Verdict? TestTarget(CleanupAction action);
+
+    Obstacle? WhyNotTest(CleanupAction action);
+
+    /// <summary>Really does something, but only with this one item.</summary>
+    void Test(CleanupAction action, Verdict target);
+
+    /// <summary>What happened during the last run, in detail. Contains no names of characters or retainers.</summary>
+    string? Report { get; }
+
+    Obstacle? WhyNotRound { get; }
+
+    /// <summary>Visits every retainer once and does everything that the player has chosen for that.</summary>
+    void StartRound();
+
+    Obstacle? WhyNotFetch { get; }
+
+    /// <summary>Brings junk from the open saddlebag or the retainers to the bags.</summary>
+    void FetchJunk();
+
+    /// <summary>Finds the easiest way to free some bag slots.</summary>
+    SpacePlan PlanSpace(int slots);
+
+    /// <summary>Combines stacks and, if wanted, stows loose gear, without rearranging anything else.</summary>
+    void MakeRoom(bool stowGear);
 
     void StopRun();
 

@@ -11,6 +11,7 @@ public enum ProtectionKind
 
     // These only stop automatic decisions.
     Upgrade,
+    Leveling,
     ItemLevel,
     Melded,
     Spiritbound,
@@ -43,6 +44,9 @@ public sealed record Verdict
     public IReadOnlyList<string> Tips { get; init; } = [];
 
     public ItemRule? Rule { get; init; }
+
+    /// <summary>The group rule that applies. Never set together with <see cref="Rule"/>.</summary>
+    public GroupRule? Group { get; init; }
 
     public MarketQuote? Quote { get; init; }
 
@@ -86,6 +90,9 @@ public sealed record AdvisorContext(
     /// <summary>Desynthesis skill by crafter. Crafters who cannot do it yet are missing.</summary>
     public IReadOnlyDictionary<uint, float> DesynthSkills { get; init; } = new Dictionary<uint, float>();
 
+    /// <summary>What desynthesizing a piece usually brings, or null while too little is known about it.</summary>
+    public Func<ItemDef, double?> DesynthValue { get; init; } = _ => null;
+
     public int BestGearsetItemLevel { get; } = Gearsets.Count == 0 ? 0 : Gearsets.Max(g => g.ItemLevel);
 }
 
@@ -95,7 +102,8 @@ public static class Advisor
     public static Verdict Evaluate(ItemStack stack, MarketQuote? quote, CleanupSettings settings, AdvisorContext context)
     {
         var rule = settings.Rules.Find(stack.Def.Id, stack.IsHq);
-        var protections = Protect(stack, rule, settings, context);
+        var group = settings.Rules.FindGroup(stack);
+        var protections = Protect(stack, rule, group, settings, context);
         var price = stack.CanListOnMarket ? PriceAdvisor.Suggest(stack, quote, settings.Market) : null;
         if (price is not null && rule is { MinUnitPrice: > 0 } && price.UnitPrice < rule.MinUnitPrice)
             price = new PriceSuggestion(rule.MinUnitPrice, "your minimum price");
@@ -108,6 +116,7 @@ public static class Advisor
             Protections = protections,
             Tips = Tips(stack, protections),
             Rule = rule,
+            Group = group,
             Quote = quote,
             Price = price,
             VendorTotal = stack.VendorUnitPrice * stack.Quantity,
@@ -120,7 +129,9 @@ public static class Advisor
                 ? ApplyRule(verdict, rule, context)
                 : protections.Count > 0
                     ? (CleanupAction.Keep, protections[0].Text)
-                    : Automatic(verdict, settings, context);
+                    : group is not null
+                        ? ApplyGroup(verdict, group, settings, context)
+                        : Automatic(verdict, settings, context);
 
         return verdict with { Action = action, Reason = reason };
     }
@@ -145,6 +156,49 @@ public static class Advisor
             RuleAction.Desynth => (CleanupAction.Desynth, "Your rule: always desynthesize"),
             _ => (CleanupAction.Keep, "Locked by you"),
         };
+    }
+
+    /// <summary>
+    /// Group rules decide what happens, but unlike a rule for one item they never give away something valuable. Nobody has every item in
+    /// mind that a group covers.
+    /// </summary>
+    private static (CleanupAction Action, string Reason) ApplyGroup(Verdict verdict, GroupRule group, CleanupSettings settings, AdvisorContext context)
+    {
+        var (action, reason) = ApplyRule(verdict, new ItemRule { Action = group.Action }, context);
+        if (action == CleanupAction.Keep)
+            return (action, reason);
+
+        if (action == CleanupAction.Market)
+        {
+            return verdict.MarketTotal < settings.Market.MinimumProfit
+                ? (CleanupAction.Keep, "Your group rule says market, but it is worth too little for a slot")
+                : (action, "Your group rule: always list on the market");
+        }
+
+        if (verdict.Stack.CanListOnMarket && verdict.Quote is null)
+            return (CleanupAction.Keep, "Market price not checked yet");
+        if (verdict.Stack.CanListOnMarket && !verdict.Quote!.IsKnown)
+            return (CleanupAction.Keep, "No price information available");
+        return TooValuable(verdict, settings) is { } value
+            ? (CleanupAction.Keep, value)
+            : (action, reason.Replace("Your rule", "Your group rule", StringComparison.Ordinal));
+    }
+
+    /// <summary>Why something should not go anywhere but the market, or null when it may.</summary>
+    private static string? TooValuable(Verdict verdict, CleanupSettings settings, string? marketObstacle = null)
+    {
+        var least = Math.Max(settings.VendorGuard, verdict.VendorTotal * settings.Market.VendorAdvantage);
+        if (verdict.MarketTotal is > 0 and var marketTotal && marketTotal >= least)
+        {
+            return marketObstacle is null
+                ? $"Worth about {marketTotal:N0} gil on the market"
+                : $"Worth about {marketTotal:N0} gil on the market, but {marketObstacle}";
+        }
+
+        // Without sales at home, a single bait listing there would make a valuable item look worthless.
+        return verdict.Quote is { } quote && PriceAdvisor.ValueElsewhere(verdict.Stack, quote, settings.Market) is { } elsewhere && elsewhere >= least
+            ? $"Worth about {elsewhere:N0} gil on other worlds, but rarely sells here"
+            : null;
     }
 
     private static (CleanupAction Action, string Reason) Automatic(Verdict verdict, CleanupSettings settings, AdvisorContext context)
@@ -183,21 +237,22 @@ public static class Advisor
 
         if (canVendor || canDeliver || canDesynth)
         {
-            if (beatsVendor && marketTotal >= settings.VendorGuard)
+            if (TooValuable(verdict, settings, marketObstacle) is { } value)
+                return (CleanupAction.Keep, value);
+
+            // Desynthesis has to be switched on, so it goes first until experience shows that something else brings more.
+            if (canDesynth)
             {
-                return (CleanupAction.Keep, marketObstacle is null
-                    ? $"Worth about {marketTotal:N0} gil on the market"
-                    : $"Worth about {marketTotal:N0} gil on the market, but {marketObstacle}");
+                var alternative = Math.Max(canVendor ? verdict.VendorTotal : 0, sealsWorth);
+                var materials = settings is { DesynthWhenWorthIt: true, DesynthOnlyForSkill: false } ? context.DesynthValue(stack.Def) : null;
+                if (materials is null)
+                    return (CleanupAction.Desynth, "Can be desynthesized for materials");
+                if (materials >= alternative)
+                    return (CleanupAction.Desynth, $"Its materials usually bring about {materials:N0} gil");
+                if (!canVendor && !canDeliver)
+                    return (CleanupAction.Keep, "Its materials are not worth it");
             }
 
-            // Without sales at home, a single bait listing there would make a valuable item look worthless.
-            if (verdict.Quote is { } quote && PriceAdvisor.ValueElsewhere(stack, quote, market) is { } elsewhere
-                && elsewhere >= settings.VendorGuard && elsewhere >= verdict.VendorTotal * market.VendorAdvantage)
-                return (CleanupAction.Keep, $"Worth about {elsewhere:N0} gil on other worlds, but rarely sells here");
-
-            // Desynthesis has to be switched on, so whoever does that prefers it over the rest.
-            if (canDesynth)
-                return (CleanupAction.Desynth, "Can be desynthesized for materials");
             if (canDeliver && (!canVendor || sealsWorth > verdict.VendorTotal))
                 return (CleanupAction.Deliver, $"Your Grand Company pays {stack.Def.ExpertDeliverySeals:N0} seals");
             return (CleanupAction.Vendor, VendorReason(stack, marketTotal, verdict.VendorTotal, beatsVendor));
@@ -263,7 +318,7 @@ public static class Advisor
         _ => "A vendor pays the most",
     };
 
-    private static List<Protection> Protect(ItemStack stack, ItemRule? rule, CleanupSettings settings, AdvisorContext context)
+    private static List<Protection> Protect(ItemStack stack, ItemRule? rule, GroupRule? group, CleanupSettings settings, AdvisorContext context)
     {
         var def = stack.Def;
         var list = new List<Protection>();
@@ -272,6 +327,8 @@ public static class Advisor
 
         if (rule?.Action == RuleAction.Lock)
             Add(ProtectionKind.Locked, "Locked by you");
+        if (group?.Action == RuleAction.Lock)
+            Add(ProtectionKind.Locked, "Locked by one of your group rules");
         if (stack.Area == BagArea.Equipped)
             Add(ProtectionKind.Equipped, "Currently equipped");
         if (stack.Gearsets.Count > 0)
@@ -285,7 +342,10 @@ public static class Advisor
         {
             if (settings.KeepUpgrades && FindUpgrade(def, context) is { } upgrade)
                 Add(ProtectionKind.Upgrade, $"Upgrade for {upgrade.Name} (item level {def.ItemLevel})");
-            if (settings.KeepItemLevelMargin > 0 && context.BestGearsetItemLevel > 0
+            if (settings.LevelingRange > 0 && FindGrowth(def, context, settings.LevelingRange) is { } job)
+                Add(ProtectionKind.Leveling, $"Your {job.Name} can wear this at level {def.EquipLevel}");
+            // Whoever names item levels or a rarity in a group rule has already thought about them.
+            if (settings.KeepItemLevelMargin > 0 && group is not { MaxItemLevel: > 0 } && context.BestGearsetItemLevel > 0
                 && def.ItemLevel > context.BestGearsetItemLevel - settings.KeepItemLevelMargin)
                 Add(ProtectionKind.ItemLevel, $"Item level {def.ItemLevel} is close to your best gear");
             if (settings.KeepMelded && stack.MateriaCount > 0)
@@ -304,7 +364,7 @@ public static class Advisor
             Add(ProtectionKind.ExchangeCurrency, "Can be traded in at an exchange vendor");
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
-        if (settings.KeepRarity > 0 && def.EffectiveRarity >= settings.KeepRarity)
+        if (settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
             Add(ProtectionKind.Rarity, "Rare item");
         if (settings.KeepUniqueUntradable && def is { Unique: true, Untradable: true })
             Add(ProtectionKind.UniqueUntradable, "Unique and untradable, hard to replace");
@@ -313,16 +373,21 @@ public static class Advisor
     }
 
     /// <summary>Finds a gear set that would gain item level from this piece on a job that can wear it right now.</summary>
-    private static GearsetInfo? FindUpgrade(ItemDef def, AdvisorContext context)
+    private static GearsetInfo? FindUpgrade(ItemDef def, AdvisorContext context) =>
+        FindBetter(def, context, job => def.EquipLevel <= job.Level)?.Gearset;
+
+    /// <summary>Finds a job that is still leveling and can wear this soon.</summary>
+    private static JobInfo? FindGrowth(ItemDef def, AdvisorContext context, int levels) =>
+        FindBetter(def, context, job => def.EquipLevel > job.Level && def.EquipLevel <= job.Level + levels)?.Job;
+
+    private static (GearsetInfo Gearset, JobInfo Job)? FindBetter(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel)
     {
         if (def.Slot is not { } slot)
             return null;
 
         foreach (var gearset in context.Gearsets)
         {
-            if (!context.Jobs.TryGetValue(gearset.JobId, out var job)
-                || (def.JobMask & job.Mask) == 0
-                || def.EquipLevel > job.Level)
+            if (!context.Jobs.TryGetValue(gearset.JobId, out var job) || (def.JobMask & job.Mask) == 0 || !hasLevel(job))
                 continue;
 
             if (!gearset.SlotItemLevels.TryGetValue(slot, out var current))
@@ -334,7 +399,7 @@ public static class Advisor
             }
 
             if (def.ItemLevel > current)
-                return gearset;
+                return (gearset, job);
         }
 
         return null;

@@ -11,14 +11,17 @@ public static class RuleShare
     private const int MaxTextLength = 1_000_000;
     private const int MaxJsonLength = 4_000_000;
     private const int MaxEntries = 20_000;
+    private const int MaxGroups = 200;
+    private const int MaxNameLength = 64;
 
-    private sealed record Payload(Dictionary<uint, int[]>? Rules, Dictionary<uint, int>? Keep);
+    private sealed record Payload(Dictionary<uint, int[]>? Rules, Dictionary<uint, int>? Keep, List<GroupRule>? Groups = null);
 
     public static string Export(ItemRules rules)
     {
         var payload = new Payload(
             rules.Entries.ToDictionary(e => e.Key, e => new[] { (int)e.Value.Action, e.Value.MinUnitPrice }),
-            rules.KeepAtLeast);
+            rules.KeepAtLeast,
+            rules.Groups);
         using var output = new MemoryStream();
         using (var gzip = new GZipStream(output, CompressionLevel.SmallestSize))
             JsonSerializer.Serialize(gzip, payload);
@@ -66,7 +69,20 @@ public static class RuleShare
                 result.SetAmountToKeep(itemId, amount);
         }
 
-        return result.Entries.Count + result.KeepAtLeast.Count > 0 ? result : null;
+        foreach (var group in (payload?.Groups ?? []).Take(MaxGroups))
+        {
+            if (group is null || !Enum.IsDefined(group.Action) || (group.Kind is { } kind && !Enum.IsDefined(kind)) || group.Name is null)
+                continue;
+
+            group.Name = group.Name.Length > MaxNameLength ? group.Name[..MaxNameLength] : group.Name;
+            group.Rarity = Math.Clamp(group.Rarity, 0, 4);
+            group.MinItemLevel = Math.Clamp(group.MinItemLevel, 0, GroupRule.HighestItemLevel);
+            group.MaxItemLevel = Math.Clamp(group.MaxItemLevel, 0, GroupRule.HighestItemLevel);
+            if (group.HasConditions)
+                result.Groups.Add(group);
+        }
+
+        return result.Entries.Count + result.KeepAtLeast.Count + result.Groups.Count > 0 ? result : null;
     }
 
     /// <summary>How many of the player's own decisions would change by merging.</summary>
@@ -90,5 +106,8 @@ public static class RuleShare
 
         foreach (var (itemId, amount) in theirs.KeepAtLeast)
             mine.SetAmountToKeep(itemId, Math.Max(amount, mine.AmountToKeep(itemId)));
+
+        // At the end, so that the player's own groups still decide first.
+        mine.Groups.AddRange(theirs.Groups.Where(g => !mine.Groups.Exists(g.IsSameAs)).ToList());
     }
 }

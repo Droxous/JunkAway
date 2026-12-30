@@ -106,6 +106,23 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
         return count;
     }
 
+    /// <summary>Units of everything in the bags and of all crystals, whatever their quality.</summary>
+    public static Dictionary<uint, int> CountAll()
+    {
+        var counts = new Dictionary<uint, int>();
+        foreach (var type in Bags.Append(InventoryType.Crystals))
+        {
+            for (var slot = 0; slot < SizeOf(type); slot++)
+            {
+                var (id, quantity) = Peek((uint)type, slot);
+                if (id != 0)
+                    counts[id] = counts.GetValueOrDefault(id) + quantity;
+            }
+        }
+
+        return counts;
+    }
+
     public static List<(uint Container, int Slot)> FreeBagSlots() => FreeSlots(Bags);
 
     public static List<(uint Container, int Slot)> FreeSlots(IEnumerable<InventoryType> containers) => containers
@@ -117,6 +134,7 @@ internal sealed unsafe class InventoryReader(ItemCatalog catalog, Configuration 
     {
         InventoryType.EquippedItems => BagArea.Equipped,
         >= InventoryType.Inventory1 and <= InventoryType.Inventory4 => BagArea.Inventory,
+        _ when StorageAccess.IsStorage(type) => BagArea.Storage,
         _ => BagArea.Armoury,
     };
 

@@ -9,7 +9,9 @@ namespace JunkAway.UI;
 internal enum Page
 {
     CleanUp,
+    MakeRoom,
     Organize,
+    Market,
     Rules,
     History,
     Settings,
@@ -21,7 +23,9 @@ internal sealed class MainView
     private readonly IApp app;
     private readonly Widgets ui;
     private readonly CleanUpPage cleanUp;
+    private readonly MakeRoomPage makeRoom;
     private readonly OrganizePage organize;
+    private readonly MarketPage market;
     private readonly RulesPage rules;
     private readonly HistoryPage history;
     private readonly SettingsPage settings;
@@ -30,16 +34,35 @@ internal sealed class MainView
     {
         this.app = app;
         this.ui = new Widgets(app);
-        this.cleanUp = new CleanUpPage(app, this.ui);
+        var banner = new RunBanner(app, this.ui);
+        this.cleanUp = new CleanUpPage(app, this.ui, banner);
+        this.makeRoom = new MakeRoomPage(app, this.ui, banner, this.Begin);
         this.organize = new OrganizePage(app, this.ui);
+        this.market = new MarketPage(app, this.ui, banner);
         this.rules = new RulesPage(app, this.ui);
         this.history = new HistoryPage(app, this.ui);
-        this.settings = new SettingsPage(app, this.ui);
+        this.settings = new SettingsPage(app, this.ui, new TestTab(app, this.ui, banner));
     }
 
     public Page Page { get; set; } = Page.CleanUp;
 
-    public void Begin(CleanupAction action) => this.cleanUp.Begin(action);
+    /// <summary>Starts a run, or shows what it would do and asks first.</summary>
+    public void Begin(CleanupAction action)
+    {
+        if (this.app.Config.AsksBefore(action))
+            this.Page = Page.CleanUp;
+        this.cleanUp.Begin(action);
+    }
+
+    /// <summary>True while a round waits for the player's consent.</summary>
+    public bool IsAsking => this.market.IsAsking;
+
+    public void BeginRound()
+    {
+        if (this.market.AsksBeforeRound)
+            this.Page = Page.Market;
+        this.market.BeginRound();
+    }
 
     public void Draw()
     {
@@ -58,7 +81,7 @@ internal sealed class MainView
         if (!content)
             return;
 
-        if (!this.app.IsReady && this.Page is Page.CleanUp or Page.Organize)
+        if (!this.app.IsReady && this.Page is Page.CleanUp or Page.MakeRoom or Page.Organize or Page.Market)
         {
             this.ui.Empty(FontAwesomeIcon.Moon, "No character logged in", "Your inventory shows up here once you are in the game.");
             return;
@@ -69,8 +92,14 @@ internal sealed class MainView
             case Page.CleanUp:
                 this.cleanUp.Draw();
                 break;
+            case Page.MakeRoom:
+                this.makeRoom.Draw();
+                break;
             case Page.Organize:
                 this.organize.Draw();
+                break;
+            case Page.Market:
+                this.market.Draw();
                 break;
             case Page.Rules:
                 this.rules.Draw();
@@ -87,7 +116,9 @@ internal sealed class MainView
     private void DrawSidebar()
     {
         this.DrawNavigation(Page.CleanUp, FontAwesomeIcon.Coins, "Clean up");
+        this.DrawNavigation(Page.MakeRoom, FontAwesomeIcon.BoxOpen, "Make room");
         this.DrawNavigation(Page.Organize, FontAwesomeIcon.ThLarge, "Organize");
+        this.DrawNavigation(Page.Market, FontAwesomeIcon.BalanceScale, "Market");
         this.DrawNavigation(Page.Rules, FontAwesomeIcon.Lock, "Locks & rules");
         this.DrawNavigation(Page.History, FontAwesomeIcon.History, "History");
         this.DrawNavigation(Page.Settings, FontAwesomeIcon.Cog, "Settings");
@@ -103,7 +134,7 @@ internal sealed class MainView
         {
             this.app.Config.PracticeMode = value;
             this.app.ConfigChanged();
-        }, "While practice mode is on, runs only show what they would do. Organizing and storing always work, as they cannot lose anything.");
+        }, "While practice mode is on, runs only show what they would do. Organizing, storing and fetching always work, as they cannot lose anything.");
         if (practice)
             Widgets.Wrapped("Nothing is sold or destroyed until you switch this off.", Theme.Vendor);
     }

@@ -19,7 +19,10 @@ public sealed class Plugin : IDalamudPlugin
         ($"{Command} reprice", "Update the prices of what your retainers have for sale"),
         ($"{Command} deliver", "Hand in gear for seals through the open expert delivery list"),
         ($"{Command} desynth", "Desynthesize gear"),
+        ($"{Command} extract", "Extract materia from fully spiritbound gear"),
         ($"{Command} store", "Move duplicates to the open saddlebag or your retainers"),
+        ($"{Command} fetch", "Bring junk from the open saddlebag or your retainers to your bags"),
+        ($"{Command} round", "Visit all retainers: update prices, list, sell and store"),
         ($"{Command} organize", "Organize bags and armoury chest"),
         ($"{Command} stop", "Stop whatever is running"),
         ($"{Command} settings", "Open the settings"),
@@ -37,7 +40,7 @@ public sealed class Plugin : IDalamudPlugin
         this.contextMenu = new ItemContextMenu(this.app);
         this.main = new MainWindow(this.app);
         this.windows.AddWindow(this.main);
-        this.windows.AddWindow(new OverlayWindow(this.app, () => this.main.Open(Page.CleanUp)));
+        this.windows.AddWindow(new OverlayWindow(this.app, () => this.main.Open(Page.CleanUp), this.main.BeginRound));
 
         Svc.Commands.AddHandler(Command, new CommandInfo(this.OnCommand)
         {
@@ -105,6 +108,22 @@ public sealed class Plugin : IDalamudPlugin
             case "desynth":
                 this.StartFromCommand(CleanupAction.Desynth);
                 break;
+            case "extract":
+                this.StartFromCommand(CleanupAction.Extract);
+                break;
+            case "fetch":
+                if (this.app.WhyNotFetch is { } blocker)
+                    Svc.Chat.PrintError(blocker.Detail, "JunkAway");
+                else
+                    this.app.FetchJunk();
+                break;
+            case "round":
+                this.app.Refresh();
+                if (this.app.WhyNotRound is { } reason)
+                    Svc.Chat.PrintError(reason.Detail, "JunkAway");
+                else
+                    this.main.BeginRound();
+                break;
             case "store":
                 if (this.app.WhyNotStore is { } problem)
                     Svc.Chat.PrintError(problem, "JunkAway");
@@ -135,9 +154,12 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         this.app.Refresh();
-        var hasWork = action == CleanupAction.Market
-            ? this.app.Listings.Count > 0
-            : this.app.Verdicts.Any(v => v.Action == action && this.app.IsSelected(v));
+        var hasWork = action switch
+        {
+            CleanupAction.Market => this.app.Listings.Count > 0,
+            CleanupAction.Extract => this.app.Extractable.Count > 0,
+            _ => this.app.Verdicts.Any(v => v.Action == action && this.app.IsSelected(v)),
+        };
         if (hasWork)
             this.main.Begin(action);
         else

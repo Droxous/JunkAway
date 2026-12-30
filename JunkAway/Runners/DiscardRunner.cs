@@ -20,6 +20,8 @@ internal sealed class DiscardRunner : Runner
         this.Total = targets.Count;
     }
 
+    public override CleanupAction? Action => CleanupAction.Discard;
+
     public override IEnumerable<float> Execute()
     {
         foreach (var target in this.targets)

@@ -16,6 +16,8 @@ internal sealed class DeliveryRunner : Runner
         this.Total = targets.Count;
     }
 
+    public override CleanupAction? Action => CleanupAction.Deliver;
+
     public override IEnumerable<float> Execute()
     {
         int? listed = null;

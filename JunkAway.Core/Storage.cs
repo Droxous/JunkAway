@@ -19,7 +19,7 @@ public static class StoragePlanner
         foreach (var from in bags)
         {
             var def = from.Def;
-            if (def.StackSize <= 1 || def.Unique || from.IsCollectable || rules.IsLocked(def.Id) || !mayMove(from))
+            if (def.StackSize <= 1 || def.Unique || from.IsCollectable || rules.IsLocked(from) || !mayMove(from))
                 continue;
 
             var spare = bags.Where(s => s.Def.Id == def.Id).Sum(s => s.Quantity) - rules.AmountToKeep(def.Id);

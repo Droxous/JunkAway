@@ -5,7 +5,7 @@ using JunkAway.Core;
 
 namespace JunkAway.UI;
 
-internal sealed class SettingsPage(IApp app, Widgets ui)
+internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
 {
     private static readonly ItemKind[] ConfigurableKinds = Enum.GetValues<ItemKind>()
         .Except([ItemKind.SoulCrystal, ItemKind.Crystal, ItemKind.Currency])
@@ -25,6 +25,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
         this.DrawTab("What to sell", this.DrawPolicies);
         this.DrawTab("Market prices", this.DrawMarket);
         this.DrawTab("Behavior", this.DrawBehavior);
+        this.DrawTab("Test", test.Draw);
     }
 
     private void DrawTab(string name, Action draw)
@@ -93,6 +94,13 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
         }
 
         this.Number("item levels below your best gear set are kept", this.Cleanup.KeepItemLevelMargin, 0, 1000, v => this.Cleanup.KeepItemLevelMargin = v, help: "Set to 0 to ignore item level.", step: 5);
+        this.Number(
+            "levels ahead: keep better gear that your jobs can wear soon",
+            this.Cleanup.LevelingRange,
+            0,
+            100,
+            v => this.Cleanup.LevelingRange = v,
+            help: "Only for jobs with a gear set, and only if the gear is better than what is in there. Set to 0 to switch it off.");
     }
 
     private void DrawPolicies()
@@ -104,6 +112,11 @@ internal sealed class SettingsPage(IApp app, Widgets ui)
             this.Cleanup.DesynthOnlyForSkill,
             v => this.Cleanup.DesynthOnlyForSkill = v,
             $"Leaves gear alone once your skill is {AdvisorContext.DesynthSkillMargin} above its item level.");
+        this.Toggle(
+            "Desynthesize only when the materials are worth it",
+            this.Cleanup.DesynthWhenWorthIt,
+            v => this.Cleanup.DesynthWhenWorthIt = v,
+            $"JunkAway learns from your own results. Once it has seen {DesynthYields.RunsNeeded} of the same item, or {DesynthYields.SimilarRunsNeeded} similar ones, it compares the materials with what vendors and your Grand Company pay. Has no effect while you only raise your skill.");
         var gilPerSeal = this.Cleanup.GilPerSeal;
         ImGui.SetNextItemWidth(130 * app.Scale);
         if (ImGui.InputFloat("##seal", ref gilPerSeal, 0.1f, 1f, "%.1f"))

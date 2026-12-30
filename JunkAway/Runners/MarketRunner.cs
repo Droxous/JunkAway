@@ -17,7 +17,13 @@ internal sealed class MarketRunner : RetainerRunner
 
     protected override bool HasMoreWork => this.queue.Count > 0;
 
-    protected override bool CanUse(int listings) => listings < GameActions.RetainerMarketSlots;
+    public override CleanupAction? Action => CleanupAction.Market;
+
+    protected override Station Main => Sales(this.WorkOnOpenRetainer);
+
+    protected override IEnumerable<Station> StationsFor(int listings) => this.CanUse(listings) ? [this.Main] : [];
+
+    public bool CanUse(int listings) => this.queue.Count > 0 && listings < GameActions.RetainerMarketSlots;
 
     public override IEnumerable<float> Execute()
     {
@@ -35,14 +41,15 @@ internal sealed class MarketRunner : RetainerRunner
 
         foreach (var wait in this.WorkOnRetainers())
             yield return wait;
-
-        if (this.queue.Count > 0)
-            this.Outcome = $"No free market slots left for {this.queue.Count} {(this.queue.Count == 1 ? "listing" : "listings")}";
     }
+
+    public override string? Outcome => this.Practice || this.queue.Count == 0
+        ? null
+        : $"No free market slots left for {this.queue.Count} {(this.queue.Count == 1 ? "listing" : "listings")}";
 
     private long NetOf(int unitPrice, int quantity) => PriceAdvisor.Net(unitPrice, quantity, this.Host.Config.Cleanup.Market);
 
-    protected override IEnumerable<float> WorkOnOpenRetainer()
+    public override IEnumerable<float> WorkOnOpenRetainer()
     {
         while (this.queue.Count > 0)
         {
@@ -108,7 +115,7 @@ internal sealed class MarketRunner : RetainerRunner
         if (!Accepted())
         {
             var pending = GameActions.PendingListing;
-            Svc.Log.Warning($"Wanted {(stack.Container, stack.Slot, price, planned.Quantity)}, but the game has {pending}");
+            this.Note($"Wanted {(stack.Container, stack.Slot, price, planned.Quantity)}, but the game has {pending}");
             foreach (var wait in CancelPriceWindow())
                 yield return wait;
             this.Fail(stack, "the game did not accept price and quantity");

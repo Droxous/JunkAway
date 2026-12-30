@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+- New: Try every action with one cheap item, under Settings, Test. If it fails, copy a report for the developer.
+- New: Group rules, such as "hand in all green gear up to item level 600" or "lock everything with map in its name".
+- New: Retainer round. One button at the summoning bell updates prices, lists new items, sells junk and stores duplicates.
+- New: Market page with what is for sale, for how long, and what has really been sold.
+- New: When all market slots are taken, JunkAway suggests which listing to swap for something better.
+- New: Make room. Say how many bag slots you need and see the easiest way to get them.
+- New: Find junk in your saddlebag and with your retainers, and fetch it with one click.
+- New: Extract materia from fully spiritbound gear, so that the gear can be sold afterwards.
+- New: Better gear that a job can wear within the next five levels stays with you.
+- Changed: Desynthesis learns from your own results and is only suggested when the materials are worth it.
+- Changed: The history shows what the market really brought instead of what was listed.
+
 ## 1.1.2
 
 - Fix: One fake cheap listing could make a valuable item look like vendor junk. Such items now stay with you.

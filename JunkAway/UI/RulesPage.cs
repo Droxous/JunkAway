@@ -19,18 +19,45 @@ internal sealed class RulesPage(IApp app, Widgets ui)
     private DateTime noticeUntil;
     private ItemRules? offered;
 
+    private readonly GroupRulesTab groups = new(app, ui);
     private readonly HashSet<uint> picked = [];
     private ItemRules? removed;
 
     public void Draw()
     {
         ui.Heading("Locks & rules", "Locked items always stay with you, whatever else is configured. You can also right-click any item in your inventory.");
-        this.DrawSearch();
         this.DrawImport();
+        var tabsTop = ImGui.GetCursorPos();
+        using (var tabs = ImRaii.TabBar("rules"))
+        {
+            if (tabs)
+            {
+                using (var tab = ImRaii.TabItem("Single items"))
+                {
+                    if (tab)
+                        this.DrawItems();
+                }
+
+                using (var tab = ImRaii.TabItem($"Groups ({app.Config.Cleanup.Rules.Groups.Count})###groups"))
+                {
+                    if (tab)
+                        this.groups.Draw();
+                }
+            }
+        }
+
+        // Sharing covers both, so it sits next to the tabs.
+        ImGui.SetCursorPos(tabsTop);
+        this.DrawSharing();
+    }
+
+    private void DrawItems()
+    {
+        this.DrawSearch();
         ImGui.Dummy(ui.S(0, 2));
 
         var suggestions = app.Verdicts
-            .Where(v => v is { Rule: null, IsHardProtected: false } && v.Protections.Count > 0)
+            .Where(v => v is { Rule: null, Group: null, IsHardProtected: false } && v.Protections.Count > 0)
             .DistinctBy(v => v.Stack.Def.Id)
             .OrderBy(v => v.Protections[0].Kind)
             .ToList();
@@ -53,7 +80,6 @@ internal sealed class RulesPage(IApp app, Widgets ui)
     {
         ImGui.SetNextItemWidth(320 * app.Scale);
         ImGui.InputTextWithHint("##search", "Find any item to lock it or add a rule", ref this.search, 64);
-        this.DrawSharing();
         if (this.search.Trim().Length < 3)
             return;
 
@@ -232,7 +258,7 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         if (!popup)
             return;
 
-        ImGui.Text($"Remove all {keys.Count} rules, including your locks?");
+        ImGui.Text($"Remove all {keys.Count} rules for single items, including your locks?");
         Widgets.Text("JunkAway then decides on its own again what may be sold.", Theme.Muted);
         if (ui.Button("yes", FontAwesomeIcon.TrashAlt, "Remove all", Theme.Discard, filled: true))
         {
@@ -334,15 +360,17 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         var rules = app.Config.Cleanup.Rules;
         var width = 110 * app.Scale;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var left = ImGui.GetContentRegionMax().X - (width * 2) - spacing;
         if (this.notice is not null && DateTime.UtcNow < this.noticeUntil)
         {
-            ImGui.SameLine();
+            ImGui.SetCursorPosX(left - ImGui.CalcTextSize(this.notice).X - spacing);
             ImGui.AlignTextToFramePadding();
             Widgets.Text(this.notice, Theme.Muted);
+            ImGui.SameLine();
         }
 
-        ImGui.SameLine(ImGui.GetContentRegionMax().X - (width * 2) - spacing);
-        if (ui.Button("export", FontAwesomeIcon.Copy, "Export", enabled: rules.Entries.Count + rules.KeepAtLeast.Count > 0, width: width))
+        ImGui.SetCursorPosX(left);
+        if (ui.Button("export", FontAwesomeIcon.Copy, "Export", enabled: rules.Entries.Count + rules.KeepAtLeast.Count + rules.Groups.Count > 0, width: width))
         {
             ImGui.SetClipboardText(RuleShare.Export(rules));
             this.Notify("Copied, ready to paste");
@@ -384,20 +412,13 @@ internal sealed class RulesPage(IApp app, Widgets ui)
         ui.Heading("Import these rules?");
         foreach (var group in theirs.Entries.Values.GroupBy(r => r.Action).OrderBy(g => g.Key))
         {
-            var color = group.Key switch
-            {
-                RuleAction.Lock => Theme.Locked,
-                RuleAction.Vendor => Theme.Vendor,
-                RuleAction.Market => Theme.Market,
-                RuleAction.Discard => Theme.Discard,
-                RuleAction.Deliver => Theme.Deliver,
-                _ => Theme.Desynth,
-            };
-            Widgets.Text($"{RuleMenu.Label(group.Key)}: {group.Count():N0}", color);
+            Widgets.Text($"{RuleMenu.Label(group.Key)}: {group.Count():N0}", Theme.ForRule(group.Key));
         }
 
         if (theirs.KeepAtLeast.Count > 0)
             Widgets.Text($"Amounts to keep: {theirs.KeepAtLeast.Count:N0}", Theme.Text);
+        foreach (var group in theirs.Groups.GroupBy(g => g.Action).OrderBy(g => g.Key))
+            Widgets.Text($"Groups, {RuleMenu.Label(group.Key).ToLowerInvariant()}: {group.Count():N0}", Theme.ForRule(group.Key));
 
         var mine = app.Config.Cleanup.Rules;
         var conflicts = RuleShare.CountConflicts(mine, theirs);
