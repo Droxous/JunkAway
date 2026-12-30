@@ -29,9 +29,8 @@ public static class GearUse
     /// Finds a job that nobody made a gear set for yet and that has nothing as good. Gear from far below its level doesn't count, or the bags
     /// would fill up with it.
     /// </summary>
-    public static JobInfo? FindWithoutGearset(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) => context.Gearsets.Count == 0
-        ? null
-        : FindUse(def, context, job => def.EquipLevel > job.Level - RecentLevels && hasLevel(job) && context.Gearsets.All(g => g.JobId != job.Id));
+    public static JobInfo? FindWithoutGearset(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) =>
+        FindUse(def, context, job => def.EquipLevel > job.Level - RecentLevels && hasLevel(job) && context.Gearsets.All(g => g.JobId != job.Id));
 
     private static JobInfo? FindUse(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel) => def.Slot is not { } slot
         ? null
@@ -45,6 +44,8 @@ public static class GearUse
         job.BaseClass == job.Id
         && context.Gearsets.All(g => g.JobId != job.Id)
         && context.Gearsets.Any(g => context.Jobs.TryGetValue(g.JobId, out var other) && other.BaseClass == job.Id);
+
+    private static JobRole CraftOf(JobInfo job) => job.Role is JobRole.Crafter or JobRole.Gatherer ? job.Role : JobRole.None;
 
     /// <summary>Item level of the best a job has for a slot, or null when it has nothing.</summary>
     private static int? BestLevel(JobInfo job, GearSlot slot, AdvisorContext context)
@@ -64,9 +65,11 @@ public static class GearUse
             return slot == GearSlot.OffHand && own.Any(g => g.SlotItemLevels.ContainsKey(GearSlot.MainHand)) ? int.MaxValue : null;
         }
 
-        // Without a gear set of its own, a job can still put on what another one wears. Rings only count in pairs.
+        // Without a gear set of its own, a job can still put on what another one wears. Rings only count in pairs. What fits everyone
+        // still only helps some: a gatherer's ring does nothing in a fight.
         var needed = slot == GearSlot.Ring ? 2 : 1;
         var best = context.Gearsets
+            .Where(g => context.Jobs.TryGetValue(g.JobId, out var other) && CraftOf(other) == CraftOf(job))
             .Select(g => g.Items.Where(i => i.Slot == slot && (i.JobMask & job.Mask) != 0 && i.EquipLevel <= job.Level).Select(i => i.ItemLevel).ToList())
             .Where(levels => levels.Count >= needed)
             .Select(levels => levels.Min())

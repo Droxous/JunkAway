@@ -64,6 +64,7 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
 
         ui.SectionTitle("Kept unless you make a rule", "These stop automatic decisions. An explicit rule for an item still wins.");
         this.Toggle("Gear that is an upgrade for one of your gear sets", this.Cleanup.KeepUpgrades, v => this.Cleanup.KeepUpgrades = v);
+        this.Toggle("Items that a quest in your journal asks for", this.Cleanup.KeepQuestItems, v => this.Cleanup.KeepQuestItems = v);
         this.Toggle("Gear with materia attached", this.Cleanup.KeepMelded, v => this.Cleanup.KeepMelded = v);
         this.Toggle("Fully spiritbound gear", this.Cleanup.KeepSpiritbound, v => this.Cleanup.KeepSpiritbound = v, "Extract the materia before you sell it.");
         this.Toggle("Glamoured, dyed or crested gear", this.Cleanup.KeepPersonalized, v => this.Cleanup.KeepPersonalized = v);

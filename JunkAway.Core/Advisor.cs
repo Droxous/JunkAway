@@ -22,6 +22,7 @@ public enum ProtectionKind
     UniqueUntradable,
     ExchangeCurrency,
     Collectable,
+    QuestItem,
 }
 
 public sealed record Protection(ProtectionKind Kind, string Text)
@@ -37,6 +38,9 @@ public sealed record Verdict
 
     /// <summary>One sentence explaining the outcome.</summary>
     public required string Reason { get; init; }
+
+    /// <summary>Nothing can be decided until the price has been looked up.</summary>
+    public bool NeedsPrice => this.Quote is null && this.Reason == Advisor.NoPriceYet;
 
     public IReadOnlyList<Protection> Protections { get; init; } = [];
 
@@ -87,6 +91,9 @@ public sealed record AdvisorContext(
     /// <summary>True once the Grand Company accepts expert deliveries.</summary>
     public bool CanDeliver { get; init; }
 
+    /// <summary>What the quests in the journal ask for.</summary>
+    public IReadOnlySet<uint> QuestItems { get; init; } = new HashSet<uint>();
+
     /// <summary>Desynthesis skill by crafter. Crafters who cannot do it yet are missing.</summary>
     public IReadOnlyDictionary<uint, float> DesynthSkills { get; init; } = new Dictionary<uint, float>();
 
@@ -99,6 +106,8 @@ public sealed record AdvisorContext(
 /// <summary>Decides what should happen to a stack, and why. This is the only place that makes such decisions.</summary>
 public static class Advisor
 {
+    internal const string NoPriceYet = "Market price not checked yet";
+
     public static Verdict Evaluate(ItemStack stack, MarketQuote? quote, CleanupSettings settings, AdvisorContext context)
     {
         var rule = settings.Rules.Find(stack.Def.Id, stack.IsHq);
@@ -176,7 +185,7 @@ public static class Advisor
         }
 
         if (verdict.Stack.CanListOnMarket && verdict.Quote is null)
-            return (CleanupAction.Keep, "Market price not checked yet");
+            return (CleanupAction.Keep, NoPriceYet);
         if (verdict.Stack.CanListOnMarket && !verdict.Quote!.IsKnown)
             return (CleanupAction.Keep, "No price information available");
         return TooValuable(verdict, settings) is { } value
@@ -209,7 +218,7 @@ public static class Advisor
             return (CleanupAction.Keep, $"{stack.Def.Kind.Label()} are left alone");
 
         if (stack.CanListOnMarket && verdict.Quote is null)
-            return (CleanupAction.Keep, "Market price not checked yet");
+            return (CleanupAction.Keep, NoPriceYet);
         if (stack.CanListOnMarket && !verdict.Quote!.IsKnown)
             return (CleanupAction.Keep, "No price information available");
 
@@ -364,6 +373,8 @@ public static class Advisor
             Add(ProtectionKind.Armoire, "Can be stored in the armoire for free");
         if (settings.KeepExchangeCurrency && def.ExchangeCurrency)
             Add(ProtectionKind.ExchangeCurrency, "Can be traded in at an exchange vendor");
+        if (settings.KeepQuestItems && context.QuestItems.Contains(def.Id))
+            Add(ProtectionKind.QuestItem, "One of your quests asks for it");
         if (settings.KeepCollectables && stack.IsCollectable)
             Add(ProtectionKind.Collectable, "Collectable, better turned in");
         if (!(outgrown && def.EffectiveRarity <= GearUse.HighestRarity) && settings.KeepRarity > 0 && group is not { Rarity: > 0 } && def.EffectiveRarity >= settings.KeepRarity)
@@ -408,6 +419,10 @@ public static class Advisor
                     continue;
                 current = 0;
             }
+
+            // With only one ring in a gear set, there is room for another.
+            if (slot == GearSlot.Ring && gearset.Items.Count(i => i.Slot == slot) == 1)
+                current = 0;
 
             if (def.ItemLevel > current)
                 return (gearset, job);
