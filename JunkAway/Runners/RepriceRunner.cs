@@ -65,6 +65,17 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
             yield break;
         }
 
+        // The window and the market board take seconds, so only open them when the price can change.
+        var cleanup = this.Host.Config.Cleanup;
+        var rule = cleanup.Rules.IsLocked(stack) ? new ItemRule { Action = RuleAction.Lock } : cleanup.Rules.Find(stack.Def.Id, stack.IsHq);
+        if (Repricer.WhyKeep(stack, this.Host.GetQuote(stack.Def.Id), rule) is { } reason)
+        {
+            this.Note($"Kept {stack.Def.Name} at {current:N0}: {reason}");
+            this.unchanged++;
+            this.Done++;
+            yield break;
+        }
+
         GameUi.OpenSalesListMenu(index);
         foreach (var wait in WaitFor(() => GameUi.IsOpen("ContextMenu"), 3))
             yield return wait;
@@ -101,8 +112,6 @@ internal sealed class RepriceRunner(IRunnerHost host) : RetainerRunner(host, "Up
             yield break;
         }
 
-        var cleanup = this.Host.Config.Cleanup;
-        var rule = cleanup.Rules.IsLocked(stack) ? new ItemRule { Action = RuleAction.Lock } : cleanup.Rules.Find(stack.Def.Id, stack.IsHq);
         var decision = Repricer.Decide(stack, current, live, this.Host.GetQuote(stack.Def.Id), rule, cleanup.Market);
         if (decision.NewPrice is not { } price)
         {

@@ -335,29 +335,44 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     /// <summary>Sells to the open vendor by the player's rules, but never past the switches that keep a sale from starting by itself.</summary>
     public (SellAnswer Answer, string Message) SellForPlugin()
     {
-        var needsPlayer = this.Config.PracticeMode || this.Config.AsksBefore(CleanupAction.Vendor);
         var obstacle = this.WhyNot(CleanupAction.Vendor);
-        if (!needsPlayer && obstacle is null)
-            this.Refresh();
-        var targets = this.TargetsOf(CleanupAction.Vendor);
-        var answer = PluginCalls.Decide(
-            needsPlayer, this.IsBusy, obstacle is null, this.IsReady && !this.market.IsLoading && this.seenMarketVersion == this.market.Version, targets.Count > 0);
+        var (answer, targets) = this.AnswerPlugin(obstacle is null);
         if (answer == SellAnswer.Started)
         {
             this.isForPlugin = true;
             this.Start(CleanupAction.Vendor, targets, []);
         }
 
-        return (answer, answer switch
-        {
-            SellAnswer.Started => "Started",
-            SellAnswer.NothingToSell => "Nothing to do",
-            SellAnswer.Busy => AnotherRun.Detail,
-            SellAnswer.NotReady => "Prices are still loading",
-            SellAnswer.NotPossible => obstacle?.Detail ?? "Not possible right now",
-            _ => this.Config.PracticeMode ? "Practice mode is on" : "JunkAway asks before it sells",
-        });
+        return (answer, this.Explain(answer, obstacle));
     }
+
+    /// <summary>What a sale would do if a shop was open. Whoever asks can save the way there.</summary>
+    public (SellAnswer Answer, int Stacks, string Message) PreviewSale()
+    {
+        var (answer, targets) = this.AnswerPlugin(canSell: true);
+        return (answer, answer == SellAnswer.Started ? targets.Count : 0, answer == SellAnswer.Started ? "Something can be sold" : this.Explain(answer, null));
+    }
+
+    private (SellAnswer Answer, List<Verdict> Targets) AnswerPlugin(bool canSell)
+    {
+        var needsPlayer = this.Config.PracticeMode || this.Config.AsksBefore(CleanupAction.Vendor);
+        if (!needsPlayer && !this.IsBusy && canSell)
+            this.Refresh();
+        var targets = this.TargetsOf(CleanupAction.Vendor);
+        var hasPrices = this.Verdicts.All(v => v.Quote is not null || !v.Stack.Def.Marketable);
+        var isReady = this.IsReady && PluginCalls.IsReady(hasPrices, this.market.Error is not null, targets.Count > 0);
+        return (PluginCalls.Decide(needsPlayer, this.IsBusy, canSell, isReady, targets.Count > 0), targets);
+    }
+
+    private string Explain(SellAnswer answer, Obstacle? obstacle) => answer switch
+    {
+        SellAnswer.Started => "Started",
+        SellAnswer.NothingToSell => "Nothing to do",
+        SellAnswer.Busy => AnotherRun.Detail,
+        SellAnswer.NotReady => this.market.Error is { } error ? $"There are no prices: {error}" : "Prices are still loading",
+        SellAnswer.NotPossible => obstacle?.Detail ?? "Not possible right now",
+        _ => this.Config.PracticeMode ? "Practice mode is on" : "JunkAway asks before it sells",
+    };
 
     /// <summary>Only ends what a plugin has started. Whatever the player runs goes on.</summary>
     public bool StopForPlugin()

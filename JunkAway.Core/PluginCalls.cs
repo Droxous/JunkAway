@@ -40,4 +40,8 @@ public static class PluginCalls
         : !isReady ? SellAnswer.NotReady
         : hasItems ? SellAnswer.Started
         : SellAnswer.NothingToSell;
+
+    /// <summary>Whether the prices are good enough to answer. Without the price service only what is sold for certain can be told.</summary>
+    /// <param name="hasPrices">Every item in the bags that can be sold on the market has been looked up.</param>
+    public static bool IsReady(bool hasPrices, bool hasError, bool hasItems) => hasPrices || hasError && hasItems;
 }

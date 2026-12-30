@@ -82,15 +82,18 @@ public sealed record RepriceDecision(int? NewPrice, string Reason);
 /// <summary>Decides whether something that is already for sale needs a different price.</summary>
 public static class Repricer
 {
+    /// <summary>What can be told without asking the market board: why the price stays as it is, or null.</summary>
+    public static string? WhyKeep(ItemStack stack, MarketQuote? quote, ItemRule? rule) =>
+        rule?.Action == RuleAction.Lock ? "locked"
+        // Without knowing what an item normally goes for, bait listings cannot be told from real ones.
+        : quote is null || !PriceAdvisor.HasPastSales(stack, quote) ? "no past sales to compare with"
+        : null;
+
     public static RepriceDecision Decide(
         ItemStack stack, int currentPrice, IEnumerable<LiveListing> live, MarketQuote? quote, ItemRule? rule, MarketSettings settings)
     {
-        if (rule?.Action == RuleAction.Lock)
-            return new RepriceDecision(null, "locked");
-
-        // Without knowing what an item normally goes for, bait listings cannot be told from real ones.
-        if (quote is null || !PriceAdvisor.HasPastSales(stack, quote))
-            return new RepriceDecision(null, "no past sales to compare with");
+        if (quote is null || WhyKeep(stack, quote, rule) is not null)
+            return new RepriceDecision(null, WhyKeep(stack, quote, rule) ?? "no price available");
 
         // The listing itself should be among them, so an empty board means that something went wrong.
         var listings = live.ToList();

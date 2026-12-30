@@ -342,7 +342,7 @@ public static class Advisor
 
         if (def.IsGear)
         {
-            if (settings.KeepUpgrades && (checksUse ? GearUse.FindUpgrade(def, context)?.Name : FindUpgrade(def, context)?.Name) is { } upgrade)
+            if (settings.KeepUpgrades && (checksUse ? GearUse.FindUpgrade(def, context)?.Name : FindUpgrade(def, context)) is { } upgrade)
                 Add(ProtectionKind.Upgrade, $"Upgrade for {(checksUse ? "your " : string.Empty)}{upgrade} (item level {def.ItemLevel})");
             if (settings.LevelingRange > 0 && (checksUse ? GearUse.FindGrowth(def, context, settings.LevelingRange) : FindGrowth(def, context, settings.LevelingRange)) is { } job)
                 Add(ProtectionKind.Leveling, $"Your {job.Name} can wear this at level {def.EquipLevel}");
@@ -382,12 +382,14 @@ public static class Advisor
         ChecksUse(stack, settings) && stack.Gearsets.Count == 0 && GearUse.IsOutgrown(stack.Def, context);
 
     /// <summary>Finds a gear set that would gain item level from this piece on a job that can wear it right now.</summary>
-    private static GearsetInfo? FindUpgrade(ItemDef def, AdvisorContext context) =>
-        FindBetter(def, context, job => def.EquipLevel <= job.Level)?.Gearset;
+    private static string? FindUpgrade(ItemDef def, AdvisorContext context) =>
+        FindBetter(def, context, job => def.EquipLevel <= job.Level)?.Gearset.Name
+        ?? GearUse.FindWithoutGearset(def, context, job => def.EquipLevel <= job.Level)?.Name;
 
     /// <summary>Finds a job that is still leveling and can wear this soon.</summary>
     private static JobInfo? FindGrowth(ItemDef def, AdvisorContext context, int levels) =>
-        FindBetter(def, context, job => def.EquipLevel > job.Level && def.EquipLevel <= job.Level + levels)?.Job;
+        FindBetter(def, context, job => def.EquipLevel > job.Level && def.EquipLevel <= job.Level + levels)?.Job
+        ?? GearUse.FindWithoutGearset(def, context, job => def.EquipLevel > job.Level && def.EquipLevel <= job.Level + levels);
 
     private static (GearsetInfo Gearset, JobInfo Job)? FindBetter(ItemDef def, AdvisorContext context, Func<JobInfo, bool> hasLevel)
     {

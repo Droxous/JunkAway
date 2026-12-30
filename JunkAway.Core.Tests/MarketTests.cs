@@ -196,6 +196,7 @@ public class ReviewRegressionTests
         LiveListing[] live = [new(1000, false, false, false)];
         Assert.Equal(999, PriceAdvisor.SuggestLive(Item(vendor: 10), live, quote, new MarketSettings())!.UnitPrice);
         Assert.Null(Repricer.Decide(Item(vendor: 10), 1500, live, quote, null, new MarketSettings()).NewPrice);
+        Assert.NotNull(Repricer.WhyKeep(Item(vendor: 10), quote, null));
     }
 
     /// <summary>With no sales at home, one bait listing there is all that the price rests on.</summary>
