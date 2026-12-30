@@ -115,9 +115,10 @@ Other plugins can have JunkAway sell at a shop that they have opened. It follows
 
 | Call | Returns |
 | --- | --- |
-| `JunkAway.ApiVersion` | `int`, 1 |
+| `JunkAway.ApiVersion` | `int`, 2 |
 | `JunkAway.IsBusy` | `bool`, whether anything is running |
 | `JunkAway.Sell` | `(int answer, string message)` |
+| `JunkAway.PreviewSale` | `(int answer, int stacks, string message)`: what `JunkAway.Sell` would do if a shop was open, and how many stacks it would sell. Sells nothing. New in version 2 |
 | `JunkAway.GetStatus` | `(int state, int done, int skipped, int total, string message)` of the last sale that a plugin asked for |
 | `JunkAway.Stop` | `bool`. Only stops a sale that a plugin asked for |
 
