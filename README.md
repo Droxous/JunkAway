@@ -107,6 +107,21 @@ New versions publish themselves: raise `Version` in `JunkAway/JunkAway.csproj`, 
 
 Commands that sell, list, hand in or desynthesize ask first, under the same conditions as the buttons. The others start right away.
 
+## Other plugins
+
+Other plugins can have JunkAway sell at a shop that they have opened. It follows your rules, and it only starts while practice mode and *Ask before selling and listing* are off. Tireless uses this when your bags fill up.
+
+| Call | Returns |
+| --- | --- |
+| `JunkAway.ApiVersion` | `int`, 1 |
+| `JunkAway.IsBusy` | `bool`, whether anything is running |
+| `JunkAway.Sell` | `(int answer, string message)` |
+| `JunkAway.GetStatus` | `(int state, int done, int skipped, int total, string message)` of the last sale that a plugin asked for |
+| `JunkAway.Stop` | `bool`. Only stops a sale that a plugin asked for |
+
+- Answers: 0 started, 1 nothing to sell, 2 busy, 3 not ready yet, 4 no shop is open or not possible now, 5 needs you.
+- States: 0 none yet, 1 running, 3 done, 4 failed, 5 stopped.
+
 ## Good to know
 
 - Square Enix does not allow third-party tools. Like every Dalamud plugin, you use this at your own risk.
