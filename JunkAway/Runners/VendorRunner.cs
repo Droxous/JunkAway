@@ -69,7 +69,7 @@ internal sealed class VendorRunner : Runner
             foreach (var wait in WaitFor(() => SlotChanged(stack) || GameUi.IsOpen("SelectYesno"), 4))
                 yield return wait;
 
-            // The game double-checks sales of rare or melded items. Those only get here through an explicit rule.
+            // The game double-checks sales of rare or melded items. Those only get here when the player has decided so.
             if (!SlotChanged(stack) && GameActions.IsVendorAskingForConfirmation)
             {
                 GameUi.ConfirmPrompt();

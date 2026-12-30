@@ -108,6 +108,12 @@ internal sealed class SettingsPage(IApp app, Widgets ui, TestTab test)
         ui.SectionTitle("By type of item", "What may happen automatically to items without a rule of their own. Protected items stay out of it either way.");
         this.Toggle("Include the armoury chest", this.Cleanup.IncludeArmoury, v => this.Cleanup.IncludeArmoury = v);
         this.Toggle(
+            "Let go of gear that none of your jobs need any more",
+            this.Cleanup.ReleaseOutgrownGear,
+            v => this.Cleanup.ReleaseOutgrownGear = v,
+            "Gear in your bags and armoury chest that is in no gear set, and that is no better than what your jobs already have. Blue, unique and high level gear is then no longer held back. "
+            + "Jobs without a gear set count too, so save one for every job you play. Relics, gear for level 1, and gear that is melded, fully spiritbound, glamoured or fits into the armoire still stay.");
+        this.Toggle(
             "Only desynthesize what can still raise your skill",
             this.Cleanup.DesynthOnlyForSkill,
             v => this.Cleanup.DesynthOnlyForSkill = v,
