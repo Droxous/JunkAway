@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0
+
+- New: Other plugins, such as Tireless, can ask whether there is anything to sell before they walk to a shop.
+- Changed: Gear for a job that you have not made a gear set for yet is kept, if it is no more than ten levels below that job.
+- Changed: Adjusting prices is quicker. JunkAway no longer opens the price window for items whose price it would not change anyway.
+- Fix: When prices could not be loaded, Tireless was told that there is nothing to sell. Now it hears that prices are missing.
+- Fix: A sale for Tireless no longer waits for the prices of items that are not in your bags.
+
+Not tested in the game yet.
+
 ## 1.4.0
 
 - New: Sell gear that none of your jobs need any more, also from the armoury chest and also when it is blue or unique. It must be in no gear set and no better than what your jobs have. Off at first, switch it on under Settings, What to sell.

@@ -6,7 +6,7 @@ namespace JunkAway.Services;
 internal sealed class Endpoints : IDisposable
 {
     private const string Prefix = "JunkAway.";
-    private const int Version = 1;
+    private const int Version = 2;
 
     private readonly List<ICallGateProvider> gates = [];
 
@@ -18,6 +18,11 @@ internal sealed class Endpoints : IDisposable
         {
             var (answer, message) = app.SellForPlugin();
             return ((int)answer, message);
+        });
+        this.Offer("PreviewSale", () =>
+        {
+            var (answer, stacks, message) = app.PreviewSale();
+            return ((int)answer, stacks, message);
         });
         this.Offer("GetStatus", () =>
         {
