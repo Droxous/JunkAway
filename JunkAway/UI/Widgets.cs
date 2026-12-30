@@ -243,13 +243,29 @@ internal sealed class Widgets(IApp app)
         }
     }
 
+    /// <summary>
+    /// A number that is shown as part of a phrase. ImGui's own number fields only accept input that repeats the whole phrase.
+    /// </summary>
+    /// <param name="phrase">What to show while nobody is typing.</param>
+    public static bool Amount(string id, string phrase, ref int value, int max)
+    {
+        var text = phrase;
+        if (!ImGui.InputText(id, ref text, 64, ImGuiInputTextFlags.CharsDecimal | ImGuiInputTextFlags.AutoSelectAll))
+            return false;
+
+        if (NumberInText.Read(text, max) is not { } entered || entered == value)
+            return false;
+        value = entered;
+        return true;
+    }
+
     /// <summary>Asks how many of an item should always stay. Zero means that any amount may go.</summary>
     public void AmountToKeep(uint itemId, float width)
     {
         var rules = app.Config.Cleanup.Rules;
         var amount = rules.AmountToKeep(itemId);
         ImGui.SetNextItemWidth(width);
-        if (ImGui.InputInt("##keep", ref amount, 0, 0, amount == 0 ? "no minimum to keep" : "always keep %d"))
+        if (Amount("##keep", amount == 0 ? "no minimum to keep" : $"always keep {amount}", ref amount, ItemRules.MaxAmountToKeep))
         {
             rules.SetAmountToKeep(itemId, amount);
             app.ConfigChanged();

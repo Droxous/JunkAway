@@ -216,10 +216,31 @@ public class SalesLedgerTests
         Assert.Equal([100, 200], this.ledger.Sales.Select(s => s.UnitPrice).Order());
         Assert.All(this.ledger.Sales, s => Assert.Equal((Day, Day.AddDays(3), "Anna"), (s.From, s.Until, s.Retainer)));
         Assert.Equal(Day, Assert.Single(this.ledger.Retainers[1].Items).Since);
-        Assert.Equal(19, this.ledger.FreeSlots(34));
+        Assert.Equal(19, this.ledger.FreeSlots(34, []));
         Assert.Equal(19, this.ledger.FreeSlots(34, [1]));
         Assert.Null(this.ledger.FreeSlots(34, [1, 2]));
-        Assert.Null(this.ledger.FreeSlots(35));
+        Assert.Null(this.ledger.FreeSlots(35, []));
+    }
+
+    [Fact]
+    public void DismissedRetainersNoLongerCount()
+    {
+        this.Look(0, false, Potion());
+        this.ledger.Observe(2, "Bert", 34, [], Day, false);
+        Assert.Equal(39, this.ledger.FreeSlots(34, [1, 2]));
+        Assert.Equal(20, this.ledger.FreeSlots(34, [2]));
+        Assert.Equal("Bert", Assert.Single(this.ledger.Hired(34, [2])).Name);
+        Assert.Equal(2, this.ledger.Hired(34, []).Count());
+    }
+
+    [Fact]
+    public void LeftoversOfThePreviousRetainerAreRecognized()
+    {
+        this.Look(0, false, Potion(), Potion(200));
+        Assert.True(this.ledger.LooksLikeAnother(2, [Potion(), Potion(200)]));
+        Assert.False(this.ledger.LooksLikeAnother(1, [Potion(), Potion(200)]));
+        Assert.False(this.ledger.LooksLikeAnother(2, [Potion(), Potion(201)]));
+        Assert.False(this.ledger.LooksLikeAnother(2, []));
     }
 
     [Fact]
@@ -301,9 +322,9 @@ public class SpacePlannerTests
         Protections = isProtected ? [new Protection(ProtectionKind.Rarity, "Rare")] : [],
     };
 
-    private static SpacePlan Plan(int wanted, List<Verdict> verdicts, List<Verdict>? stored = null, bool startStacks = false, ItemRules? rules = null) => SpacePlanner.Plan(
+    private static SpacePlan Plan(int wanted, List<Verdict> verdicts, List<Verdict>? stored = null, bool startStacks = false, ItemRules? rules = null, Func<ItemStack, bool>? mayMove = null) => SpacePlanner.Plan(
         wanted, verdicts, new Dictionary<GearSlot, int> { [GearSlot.Head] = 1 },
-        stored is null ? [] : [new StorageView("Anna", 35, false, stored)], rules ?? new ItemRules(), startStacks, _ => true);
+        stored is null ? [] : [new StorageView("Anna", 35, false, stored)], rules ?? new ItemRules(), startStacks, _ => true, mayMove ?? (_ => true));
 
     private static readonly List<Verdict> Bags =
     [
@@ -324,6 +345,14 @@ public class SpacePlannerTests
         Assert.Equal([CleanupAction.Vendor, CleanupAction.Discard], plan.Steps.Where(s => s.Action is not null).Select(s => s.Action!.Value));
         Assert.Equal(7u, plan.Steps[^1].Items[0].Stack.Def.Id);
         Assert.True(plan.IsEnough);
+    }
+
+    [Fact]
+    public void LeavesIgnoredPagesAlone()
+    {
+        var steps = Plan(99, Bags, [V(Item(5, quantity: 1))], mayMove: _ => false).Steps;
+        Assert.DoesNotContain(steps, s => s.Kind is SpaceStepKind.Merge or SpaceStepKind.Stow or SpaceStepKind.Store);
+        Assert.Equal(2, steps.Count(s => s.Kind == SpaceStepKind.CleanUp));
     }
 
     [Fact]
@@ -349,4 +378,19 @@ public class SpacePlannerTests
         locked.Set(5, false, RuleAction.Lock);
         Assert.Null(Store(true, locked));
     }
+}
+
+public class NumberInTextTests
+{
+    [Theory]
+    [InlineData("600", 600)]
+    [InlineData("up to 6005", 6005)]
+    [InlineData("at least 1500 gil", 1500)]
+    [InlineData("1,500", 1500)]
+    [InlineData("0", 0)]
+    [InlineData("no minimum price", null)]
+    [InlineData("", null)]
+    [InlineData("-5", 5)]
+    [InlineData("99999999999999999999999999", 9999)]
+    public void ReadsWhatWasTyped(string text, int? expected) => Assert.Equal(expected, NumberInText.Read(text, 9999));
 }

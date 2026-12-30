@@ -227,8 +227,8 @@ internal sealed class GroupRulesTab(IApp app, Widgets ui)
     private Action? DrawLevel(string id, string label, string help, int value, Action<int> set)
     {
         ImGui.SetNextItemWidth(92 * app.Scale);
-        var changed = ImGui.InputInt(id, ref value, 0, 0, value == 0 ? $"{label} any" : $"{label} %d");
+        var changed = Widgets.Amount(id, value == 0 ? $"{label} any" : $"{label} {value}", ref value, GroupRule.HighestItemLevel);
         ui.Tooltip($"{help}. Click to edit.");
-        return changed ? () => set(Math.Clamp(value, 0, GroupRule.HighestItemLevel)) : null;
+        return changed ? () => set(value) : null;
     }
 }

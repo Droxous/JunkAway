@@ -11,7 +11,10 @@ internal sealed class FetchRunner(IRunnerHost host) : RetainerRunner(host, "Fetc
     private const int SlotsToLeave = 5;
 
     private readonly bool useSaddlebag = StorageAccess.IsSaddlebagOpen && !StorageAccess.IsRetainerOpen;
+    private const float PriceTimeout = 25;
+
     private bool bagsAreFull;
+    private bool pricesAreMissing;
 
     /// <summary>Nothing leaves the player's possession.</summary>
     public override bool HonorsPracticeMode => false;
@@ -24,7 +27,13 @@ internal sealed class FetchRunner(IRunnerHost host) : RetainerRunner(host, "Fetc
 
     protected override IEnumerable<Station> StationsFor(int listings) => [this.Main];
 
-    public override string? Outcome => this.bagsAreFull ? "Your bags are nearly full, clean up and fetch the rest afterwards" : this.Total == 0 ? "No junk in there" : null;
+    public override string? Outcome => this switch
+    {
+        { bagsAreFull: true } => "Your bags are nearly full, clean up and fetch the rest afterwards",
+        { pricesAreMissing: true } => "Some prices could not be loaded, so there may be more junk",
+        { Total: 0 } => "No junk in there",
+        _ => null,
+    };
 
     public override IEnumerable<float> Execute() =>
         this.useSaddlebag ? this.Fetch(StorageAccess.Saddlebags, () => StorageAccess.IsSaddlebagOpen) : this.WorkOnRetainers();
@@ -44,6 +53,13 @@ internal sealed class FetchRunner(IRunnerHost host) : RetainerRunner(host, "Fetc
 
         // Let the last of the contents arrive.
         yield return 0.5f;
+
+        // Nothing counts as junk before its price is known, and nobody has asked for the price of what was never opened before.
+        var marketable = this.Host.ReadContainers(containers).Where(s => s.Def.Marketable).Select(s => s.Def.Id).Distinct().ToList();
+        this.Status = "Loading prices";
+        foreach (var wait in WaitFor(() => !isOpen() || this.Host.HasQuotes(marketable), PriceTimeout))
+            yield return wait;
+        this.pricesAreMissing |= marketable.Any(id => this.Host.GetQuote(id) is null);
 
         var junk = this.Host.ReadJunk(containers);
         this.Total += junk.Count;

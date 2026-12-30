@@ -43,12 +43,14 @@ public static class SpacePlanner
 {
     /// <param name="verdicts">Items in the bags. Others are ignored.</param>
     /// <param name="armouryFree">Free armoury chest slots by gear slot.</param>
+    /// <param name="mayMove">False for stacks on pages that the player wants left alone. They can still be sold.</param>
     public static SpacePlan Plan(
         int wanted, IReadOnlyList<Verdict> verdicts, IReadOnlyDictionary<GearSlot, int> armouryFree, IReadOnlyList<StorageView> storages,
-        ItemRules rules, bool startStacks, Func<Verdict, bool> isSelected)
+        ItemRules rules, bool startStacks, Func<Verdict, bool> isSelected, Func<ItemStack, bool> mayMove)
     {
         var steps = new List<SpaceStep>();
         var left = verdicts.Where(v => v.Stack.Area == BagArea.Inventory).ToList();
+        List<Verdict> Movable() => left.Where(v => mayMove(v.Stack)).ToList();
         void Add(SpaceStepKind kind, List<Verdict> items, CleanupAction? action = null)
         {
             if (items.Count == 0 || steps.Sum(s => s.Slots) >= wanted)
@@ -57,14 +59,14 @@ public static class SpacePlanner
             left = left.Except(items, ReferenceEqualityComparer.Instance).Cast<Verdict>().ToList();
         }
 
-        Add(SpaceStepKind.Merge, Mergeable(left));
-        Add(SpaceStepKind.Stow, Stowable(left, armouryFree));
+        Add(SpaceStepKind.Merge, Mergeable(Movable()));
+        Add(SpaceStepKind.Stow, Stowable(Movable(), armouryFree));
 
         // Seals and gil first, what cannot be recovered last.
         foreach (var action in new[] { CleanupAction.Vendor, CleanupAction.Deliver, CleanupAction.Market, CleanupAction.Desynth, CleanupAction.Discard })
             Add(SpaceStepKind.CleanUp, left.Where(v => v.Action == action && v.Reserved == 0 && isSelected(v)).ToList(), action);
 
-        Add(SpaceStepKind.Store, Storable(left, storages, rules, startStacks));
+        Add(SpaceStepKind.Store, Storable(Movable(), storages, rules, startStacks));
 
         var missing = wanted - steps.Sum(s => s.Slots);
         Add(SpaceStepKind.Consider, left

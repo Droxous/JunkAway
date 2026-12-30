@@ -42,6 +42,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     private int judgedMarketVersion;
     private DateTime lastJudgement;
     private Dictionary<GearSlot, int> armouryFree = [];
+    private HashSet<(uint Container, int Slot)> movable = [];
+
+    /// <summary>True while the bags are being organized because another run has just finished.</summary>
+    private bool isFollowUp;
     private readonly HashSet<(uint Container, int Slot, uint Item)> deselected = [];
     private readonly Dictionary<InventoryType, (uint, int)[]> previousOrder = [];
 
@@ -284,7 +288,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
     }
 
     public SpacePlan PlanSpace(int slots) => SpacePlanner.Plan(
-        slots, this.Verdicts, this.armouryFree, this.Storages, this.Config.Cleanup.Rules, this.Config.StoreStartsNewStacks, this.IsSelected);
+        slots, this.Verdicts, this.armouryFree, this.Storages, this.Config.Cleanup.Rules, this.Config.StoreStartsNewStacks, this.IsSelected,
+        s => this.movable.Contains((s.Container, s.Slot)));
 
     public string? WhyNotUpdatePrices => this.runner is not null ? AnotherRun.Detail : this.marketObstacle?.Detail;
 
@@ -597,6 +602,7 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             ? []
             : stacks.Where(s => s.CanExtract && !this.Config.Cleanup.Rules.IsLocked(s)).Select(s => this.Evaluate(s, context)).ToList();
         this.JudgeStorages(context);
+        this.movable = this.ReadMovableItems().Select(s => (s.Container, s.Slot)).ToHashSet();
         this.armouryFree = Enum.GetValues<GearSlot>()
             .Where(slot => InventoryReader.ArmourySectionOf(slot) is not null)
             .ToDictionary(slot => slot, slot => InventoryReader.FreeSlots([InventoryReader.ArmourySectionOf(slot)!.Value]).Count);
@@ -622,8 +628,9 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
 
         // Until every retainer has been looked at, nobody knows how many slots are free.
         var character = this.Character;
-        this.Swaps = (this.FreeMarketSlots = this.Ledger.FreeSlots(character, GameActions.ReadAvailableRetainerIds())) is { } free
-            ? SwapAdvisor.Suggest(this.Ledger.Retainers.Values.Where(r => r.Owner == character), this.Listings, free, this.market.Get, settings)
+        var hired = GameActions.ReadAvailableRetainerIds();
+        this.Swaps = (this.FreeMarketSlots = this.Ledger.FreeSlots(character, hired)) is { } free
+            ? SwapAdvisor.Suggest(this.Ledger.Hired(character, hired), this.Listings, free, this.market.Get, settings)
             : [];
     }
 
@@ -660,7 +667,8 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
             return;
 
         var stillOpen = this.watchedRetainer == retainer.Id;
-        if (!stillOpen && listings.Count != retainer.Listings)
+        if (!stillOpen && (listings.Count != retainer.Listings
+                || (now - this.listingsOpenSince < TimeSpan.FromSeconds(3) && this.Ledger.LooksLikeAnother(retainer.Id, listings))))
             return;
 
         this.watchedRetainer = retainer.Id;
@@ -879,7 +887,11 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         }
 
         this.ShowRun(message ?? ended.Outcome ?? "Finished", isRunning: false, isError);
-        this.lastReport = this.CreateReport(ended, message);
+
+        // Organizing afterwards must not replace the report about what the player is really interested in.
+        if (!this.isFollowUp)
+            this.lastReport = this.CreateReport(ended, message);
+        this.isFollowUp = false;
         this.RememberResult(ended, message, isError);
         this.steps?.Dispose();
         (ended as IDisposable)?.Dispose();
@@ -892,7 +904,10 @@ internal sealed class App : IApp, IRunnerHost, IDisposable
         if (announce && ended is not TidyRunner)
             Announce(this.Run!, message ?? ended.Outcome);
         if (message is null && this.Config.OrganizeAfterCleanup && ended is { Practice: false } and (VendorRunner or MarketRunner or DiscardRunner or DeliveryRunner or DesynthRunner or RoundRunner))
+        {
             this.Organize(stowGear: false);
+            this.isFollowUp = this.runner is not null;
+        }
     }
 
     private static string VersionText => typeof(App).Assembly.GetName().Version?.ToString(3) ?? "?";

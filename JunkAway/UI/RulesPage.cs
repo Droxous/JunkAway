@@ -174,9 +174,9 @@ internal sealed class RulesPage(IApp app, Widgets ui)
             var minimum = rule.MinUnitPrice;
             ImGui.SetCursorPosX(left);
             ImGui.SetNextItemWidth(comboWidth);
-            if (ImGui.InputInt("##minimum", ref minimum, 0, 0, minimum == 0 ? "no minimum price" : "at least %d gil"))
+            if (Widgets.Amount("##minimum", minimum == 0 ? "no minimum price" : $"at least {minimum} gil", ref minimum, PriceAdvisor.MaxUnitPrice))
             {
-                rule.MinUnitPrice = Math.Clamp(minimum, 0, PriceAdvisor.MaxUnitPrice);
+                rule.MinUnitPrice = minimum;
                 app.ConfigChanged();
             }
 

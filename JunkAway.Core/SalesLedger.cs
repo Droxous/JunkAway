@@ -83,14 +83,25 @@ public sealed class SalesLedger
         return changed;
     }
 
+    /// <summary>
+    /// True when another retainer had exactly the same for sale. Right after a retainer's listings open, that most likely means that the
+    /// game still shows the ones from before, and taking them seriously would make everything look sold.
+    /// </summary>
+    public bool LooksLikeAnother(ulong retainerId, IReadOnlyList<ListedItem> current) =>
+        current.Count > 0 && this.Retainers.Any(r => r.Key != retainerId && r.Value.Items.Select(i => i with { Since = default }).SequenceEqual(current.Select(i => i with { Since = default })));
+
+    /// <summary>The character's retainers, without those that were dismissed in the meantime.</summary>
+    public IEnumerable<RetainerListings> Hired(ulong owner, IReadOnlyCollection<ulong> hired) =>
+        this.Retainers.Where(r => r.Value.Owner == owner && (hired.Count == 0 || hired.Contains(r.Key))).Select(r => r.Value);
+
     /// <summary>Market slots that were free when each retainer was last seen, or null before all of them have been.</summary>
-    /// <param name="hired">All retainers that the character has, as far as that is known.</param>
-    public int? FreeSlots(ulong owner, IEnumerable<ulong>? hired = null)
+    /// <param name="hired">All retainers that the character has, or empty while that is unknown.</param>
+    public int? FreeSlots(ulong owner, IReadOnlyCollection<ulong> hired)
     {
-        if (hired?.Any(id => !this.Retainers.ContainsKey(id)) == true)
+        if (hired.Any(id => !this.Retainers.ContainsKey(id)))
             return null;
 
-        var retainers = this.Retainers.Values.Where(r => r.Owner == owner).ToList();
+        var retainers = this.Hired(owner, hired).ToList();
         return retainers.Count == 0 ? null : retainers.Sum(r => Math.Max(0, SlotsPerRetainer - r.Items.Count));
     }
 }

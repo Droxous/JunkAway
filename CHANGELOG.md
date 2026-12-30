@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+- Fix: Item levels in group rules, amounts to always keep and minimum prices ignored what you typed.
+- Fix: Fetching junk missed items whose prices were not loaded yet, such as everything in a retainer you had not opened before.
+- Fix: Organizing after a run replaced the test report with one about organizing.
+- Fix: Make room counted slots on pages that you told JunkAway to leave alone.
+- Fix: Make room no longer fills the armoury chest with gear that is about to be sold.
+- Fix: Listings of a retainer you just left can no longer be mistaken for sales of the next one.
+- Fix: Dismissed retainers no longer count toward free market slots and swap suggestions.
+- Fix: The round command waits until prices are loaded.
+
 ## 1.2.0
 
 - New: Try every action with one cheap item, under Settings, Test. If it fails, copy a report for the developer.
